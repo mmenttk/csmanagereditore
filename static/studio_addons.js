@@ -1458,24 +1458,94 @@ window.studioRenderTeamPro = function studioRenderTeamPro(data) {
   const sh = pro.squadHealth || {};
   const sponsors = pro.sponsors || [];
   const cat = pro.sponsorCatalog || [];
-  const catOpts = cat.map((c) => `<option value="${c.id}">${escapeHtml(c.name)} (Rep ${c.reputation} · ${studioFmtMoney(c.fixedMonthlyContribution)}/mo)</option>`).join("");
+  const bonusTournaments = pro.bonusTournaments || [];
+  const catById = new Map(cat.map((c) => [Number(c.id), c]));
+  const firstCat = cat[0] || { fixedMonthlyContribution: 50000, bonusPayout: 100000, bonusPositionRequirement: 4 };
+  const catOpts = cat
+    .map(
+      (c) =>
+        `<option value="${c.id}">${escapeHtml(c.name)} (Rep ${c.reputation} · ${studioFmtMoney(c.fixedMonthlyContribution)}/mo · Bonus ${studioFmtMoney(c.bonusPayout)} Top ${c.bonusPositionRequirement})</option>`
+    )
+    .join("");
+
+  const btOpts = (selectedId) => {
+    const sel = Number(selectedId || 0);
+    const hasSel = bonusTournaments.some((b) => Number(b.id) === sel);
+    const prefix =
+      sel > 0 && !hasSel
+        ? `<option value="${sel}" selected>[INVALID #${sel}] Missing Tournament</option>`
+        : sel === 0
+          ? `<option value="0" selected>[INVALID #0] None</option>`
+          : "";
+    return (
+      prefix +
+      bonusTournaments
+        .map(
+          (bt) =>
+            `<option value="${bt.id}" ${Number(bt.id) === sel ? "selected" : ""}>${escapeHtml(bt.name)}${bt.outdated ? " [Past]" : ""} (Rep ${bt.reputation} · Max Top ${bt.maxStageParticipants})</option>`
+        )
+        .join("")
+    );
+  };
+
+  const occupiedBySlot = {};
+  sponsors.forEach((sp) => {
+    const sl = Number(sp.slot || 0);
+    if (sp.accepted && [1, 2, 3].includes(sl) && !occupiedBySlot[sl]) {
+      occupiedBySlot[sl] = sp;
+    }
+  });
+  const firstFreeSlot = [1, 2, 3].find((s) => !occupiedBySlot[s]);
+  const slotAddOpts = [1, 2, 3]
+    .map((s) => {
+      const occ = occupiedBySlot[s];
+      const lbl = occ ? `Slot ${s} — Replace ${occ.name || `#${occ.id}`}` : `Slot ${s} (Free)`;
+      const sel = firstFreeSlot ? s === firstFreeSlot : s === 1;
+      return `<option value="${s}" ${sel ? "selected" : ""}>${escapeHtml(lbl)}</option>`;
+    })
+    .join("")
+    .concat('<option value="offer">Waiting Offer (Inbox)</option>');
+
+  const btAddOpts =
+    '<option value="0" selected>Auto (Best Upcoming Match)</option>' +
+    bonusTournaments
+      .map(
+        (bt) =>
+          `<option value="${bt.id}">${escapeHtml(bt.name)}${bt.outdated ? " [Past]" : ""} (Rep ${bt.reputation} · Top ${bt.maxStageParticipants})</option>`
+      )
+      .join("");
 
   const spRows = sponsors.length
     ? sponsors
-        .map(
-          (sp, idx) => `<tr data-idx="${idx}">
-            <td><strong>${escapeHtml(sp.name || `Sponsor #${sp.id}`)}</strong> <span class="muted">(Slot ${sp.slot ?? idx + 1})</span></td>
-            <td><input type="number" class="t-sp-mo" value="${sp.fixedMonthlyContribution ?? 0}" style="width:105px;" /></td>
-            <td><input type="number" class="t-sp-bon" value="${sp.bonusPayout ?? 0}" style="width:105px;" /></td>
-            <td><input type="number" class="t-sp-yr" value="${sp.dealLength?.year ?? 2027}" style="width:72px;" /></td>
+        .map((sp, idx) => {
+          const isAcc = Boolean(sp.accepted);
+          const curSlotVal = isAcc && [1, 2, 3].includes(Number(sp.slot)) ? Number(sp.slot) : isAcc ? 1 : 0;
+          const broken = sp._bonusTournamentValid === false || sp._dealLengthValid === false;
+          const maxPos = Math.max(1, Number(sp._bonusTournamentMaxPos || 32));
+          const warnBadge = broken
+            ? `<span class="pill pill-bad" title="${escapeHtml(sp._bonusTournamentName || "Invalid date/tournament")}">Needs Fix</span>`
+            : "";
+          const slotOpts = [1, 2, 3]
+            .map((s) => `<option value="${s}" ${curSlotVal === s ? "selected" : ""}>Slot ${s}</option>`)
+            .join("")
+            .concat(`<option value="0" ${!isAcc ? "selected" : ""}>Offer</option>`);
+          return `<tr data-idx="${idx}">
+            <td><strong>${escapeHtml(sp.name || `Sponsor #${sp.id}`)}</strong> ${warnBadge}</td>
+            <td><select class="t-sp-slot" style="width:92px;">${slotOpts}</select></td>
+            <td><select class="t-sp-btid" style="max-width:210px;">${btOpts(sp.bonusTournamentId)}</select></td>
+            <td><input type="number" class="t-sp-pos" min="1" max="${maxPos}" value="${sp.bonusPositionRequirement ?? 1}" style="width:62px;" /></td>
+            <td><input type="number" class="t-sp-mo" min="0" max="2000000000" value="${sp.fixedMonthlyContribution ?? 0}" style="width:95px;" /></td>
+            <td><input type="number" class="t-sp-bon" min="0" max="2000000000" value="${sp.bonusPayout ?? 0}" style="width:95px;" /></td>
+            <td><input type="number" class="t-sp-moend" min="1" max="12" value="${sp.dealLength?.month || 6}" style="width:55px;" /></td>
+            <td><input type="number" class="t-sp-yr" min="2020" max="2150" value="${sp.dealLength?.year || 2027}" style="width:68px;" /></td>
             <td class="inline-actions">
               <button type="button" class="btn btn-sm btn-blue t-sp-save" data-idx="${idx}">Save</button>
               <button type="button" class="btn btn-sm btn-danger t-sp-del" data-idx="${idx}">Del</button>
             </td>
-          </tr>`
-        )
+          </tr>`;
+        })
         .join("")
-    : '<tr><td colspan="5" class="muted">No active sponsor deals.</td></tr>';
+    : '<tr><td colspan="9" class="muted">No active sponsor deals.</td></tr>';
 
   container.innerHTML = `
     <div class="subcard">
@@ -1496,18 +1566,22 @@ window.studioRenderTeamPro = function studioRenderTeamPro(data) {
     </div>
 
     <div class="subcard">
-      <div class="subcard-title">Sponsors Manager (${sponsors.length})</div>
-      <div class="table-wrap" style="max-height:210px;margin-bottom:8px;">
+      <div class="subcard-title">Sponsors Manager (${sponsors.length} total · ${Object.keys(occupiedBySlot).length}/3 active slots)</div>
+      <div class="table-wrap" style="max-height:240px;margin-bottom:8px;">
         <table>
-          <thead><tr><th>Sponsor</th><th>Monthly ($)</th><th>Bonus ($)</th><th>End Year</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Sponsor</th><th>Slot</th><th>Bonus Tournament</th><th>Top N</th><th>Monthly ($)</th><th>Bonus ($)</th><th>End M</th><th>End Y</th><th>Actions</th></tr></thead>
           <tbody>${spRows}</tbody>
         </table>
       </div>
       <div class="form-grid">
         <div class="field"><label>Catalog Sponsor</label><select id="tProNewSpId">${catOpts}</select></div>
-        <div class="field"><label>Monthly Contribution ($)</label><input id="tProNewSpMo" type="number" min="0" step="5000" value="50000" /></div>
-        <div class="field"><label>Bonus Payout ($)</label><input id="tProNewSpBon" type="number" min="0" step="10000" value="100000" /></div>
-        <div class="field"><label>End Year</label><input id="tProNewSpYr" type="number" min="2020" max="2100" value="${(state.summary?.datetime?.year || 2026) + 2}" /></div>
+        <div class="field"><label>Target Slot</label><select id="tProNewSpSlot">${slotAddOpts}</select></div>
+        <div class="field"><label>Bonus Tournament</label><select id="tProNewSpBtid">${btAddOpts}</select></div>
+        <div class="field"><label>Placement Req</label><select id="tProNewSpPos">${[1, 2, 4, 8, 16].map((n) => `<option value="${n}" ${n === Number(firstCat.bonusPositionRequirement || 4) ? "selected" : ""}>Top ${n}</option>`).join("")}</select></div>
+        <div class="field"><label>Monthly Contribution ($)</label><input id="tProNewSpMo" type="number" min="0" max="2000000000" step="5000" value="${firstCat.fixedMonthlyContribution ?? 50000}" /></div>
+        <div class="field"><label>Bonus Payout ($)</label><input id="tProNewSpBon" type="number" min="0" max="2000000000" step="10000" value="${firstCat.bonusPayout ?? 100000}" /></div>
+        <div class="field"><label>End Month (1-12)</label><input id="tProNewSpEndMo" type="number" min="1" max="12" value="6" /></div>
+        <div class="field"><label>End Year</label><input id="tProNewSpYr" type="number" min="2020" max="2150" value="${(state.summary?.datetime?.year || 2026) + 1}" /></div>
       </div>
       <div class="inline-actions" style="margin-top:8px;">
         <button type="button" class="btn btn-sm btn-primary" id="btnTProAddSp">+ Add Sponsor Deal</button>
@@ -1537,18 +1611,33 @@ window.studioRenderTeamPro = function studioRenderTeamPro(data) {
   $("btnTProHealSquad").addEventListener("click", () => healSquad(false));
   $("btnTProHealAndClear").addEventListener("click", () => healSquad(true));
 
+  $("tProNewSpId").addEventListener("change", () => {
+    const c = catById.get(Number($("tProNewSpId").value || 0));
+    if (!c) return;
+    $("tProNewSpMo").value = String(c.fixedMonthlyContribution ?? 50000);
+    $("tProNewSpBon").value = String(c.bonusPayout ?? 100000);
+    if (c.bonusPositionRequirement) $("tProNewSpPos").value = String(c.bonusPositionRequirement);
+  });
+
   container.querySelectorAll(".t-sp-save").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const idx = Number(btn.dataset.idx);
       const tr = btn.closest("tr");
+      const slotVal = Number(tr.querySelector(".t-sp-slot").value || 0);
+      const btidVal = Number(tr.querySelector(".t-sp-btid").value || 0);
       try {
         await api(`/api/studio/team/${t.id}/sponsor`, {
           method: "POST",
           body: JSON.stringify({
             mode: "update",
             index: idx,
+            accepted: slotVal > 0,
+            slot: slotVal,
+            bonusTournamentId: btidVal,
+            bonusPositionRequirement: Number(tr.querySelector(".t-sp-pos").value || 1),
             fixedMonthlyContribution: Number(tr.querySelector(".t-sp-mo").value || 0),
             bonusPayout: Number(tr.querySelector(".t-sp-bon").value || 0),
+            endMonth: Number(tr.querySelector(".t-sp-moend").value || 6),
             endYear: Number(tr.querySelector(".t-sp-yr").value || 2027),
           }),
         });
@@ -1578,14 +1667,24 @@ window.studioRenderTeamPro = function studioRenderTeamPro(data) {
   });
 
   $("btnTProAddSp").addEventListener("click", async () => {
+    const slotSel = $("tProNewSpSlot").value;
+    const isOffer = slotSel === "offer";
+    const reqSlot = isOffer ? 0 : Number(slotSel || 1);
+    const replaceSlot = !isOffer && Boolean(occupiedBySlot[reqSlot]);
     try {
       await api(`/api/studio/team/${t.id}/sponsor`, {
         method: "POST",
         body: JSON.stringify({
           mode: "add",
           sponsorId: Number($("tProNewSpId").value || 0),
+          accepted: !isOffer,
+          slot: reqSlot,
+          replaceSlot,
+          bonusTournamentId: Number($("tProNewSpBtid").value || 0),
+          bonusPositionRequirement: Number($("tProNewSpPos").value || 4),
           fixedMonthlyContribution: Number($("tProNewSpMo").value || 50000),
           bonusPayout: Number($("tProNewSpBon").value || 100000),
+          endMonth: Number($("tProNewSpEndMo").value || 6),
           endYear: Number($("tProNewSpYr").value || 2027),
         }),
       });

@@ -283,3 +283,20 @@ MAP_NAMES = {
     1: "Mirage", 2: "Inferno", 3: "Nuke", 4: "Overpass",
     5: "Vertigo", 6: "Ancient", 7: "Anubis", 8: "Dust II", 9: "Train",
 }
+
+GAME_VERSION = "1.12001"
+
+LOGO_TYPES = {
+    0: "None",
+    1: "Tournament",
+    2: "Team",
+    3: "CSTV",
+    4: "Sponsor",
+}
+
+WORKSHOP_CATEGORIES = {
+    0: "Database",
+    1: "Game Balance",
+    2: "Weapons",
+    3: "Strats",
+}

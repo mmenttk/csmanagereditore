@@ -263,11 +263,11 @@ async function runValidate(fix = false) {
     const res = await api("/api/validate", { method: "POST", body: JSON.stringify({ fix }) });
     const body = $("validateModalBody");
     if (res.issueCount === 0) {
-      body.innerHTML = `<div class="pill pill-ok" style="font-size:13px;padding:6px 12px;">All checks passed! 0 roster/tactics mismatches found.</div>`;
+      body.innerHTML = `<div class="pill pill-ok" style="font-size:13px;padding:6px 12px;">All checks passed! 0 roster/tactics/sponsor/finance issues found.</div>`;
       $("btnRunAutoFix").style.display = "none";
     } else if (fix) {
       body.innerHTML = `
-        <div class="pill pill-ok" style="margin-bottom:10px;">Auto-fixed ${res.fixedTeamCount} team(s) and recalculated AI tactics!</div>
+        <div class="pill pill-ok" style="margin-bottom:10px;">Auto-fixed ${res.fixedTeamCount} team(s) (tactics, sponsors &amp; finances)!</div>
         <p class="muted">Fixed team IDs: ${res.fixedTeamIds.join(", ") || "none"}. Click "Save (with Backup)" to write changes to disk.</p>
       `;
       $("btnRunAutoFix").style.display = "none";
@@ -277,8 +277,14 @@ async function runValidate(fix = false) {
       $("btnRunAutoFix").style.display = "";
       const listHtml = res.issues
         .map((iss) => {
-          if (iss.type === "team_tactics_mismatch") {
-            return `<div class="subcard"><strong>${escapeHtml(iss.teamName)} (ID ${iss.teamId})</strong><ul style="margin:6px 0 0 18px;">${iss.details
+          if (iss.teamName && Array.isArray(iss.details)) {
+            const tag =
+              iss.type === "team_sponsors_invalid"
+                ? '<span class="pill pill-bad">Sponsors</span>'
+                : iss.type === "team_finances_invalid"
+                  ? '<span class="pill pill-warn">Finances</span>'
+                  : '<span class="pill pill-blue">Tactics</span>';
+            return `<div class="subcard">${tag} <strong>${escapeHtml(iss.teamName)} (ID ${iss.teamId})</strong><ul style="margin:6px 0 0 18px;">${iss.details
               .map((d) => `<li>${escapeHtml(d)}</li>`)
               .join("")}</ul></div>`;
           }
@@ -1663,14 +1669,14 @@ async function openTeamEditor(teamId) {
     <div class="subcard">
       <div class="subcard-title">Team Finances</div>
       <div class="form-grid">
-        <div class="field"><label>Current Balance ($)</label><input id="tBalance" type="number" step="10000" value="${fin.currentBalance ?? 0}" /></div>
-        <div class="field"><label>Owner Contribution</label><input id="tOwnerContrib" type="number" step="0.5" value="${fin.ownerContribution ?? 0}" /></div>
-        <div class="field"><label>Owner Multiplier</label><input id="tOwnerMult" type="number" step="0.05" value="${fin.ownerContributionMultipler ?? 1}" /></div>
-        <div class="field"><label>Merch Contribution</label><input id="tMerchContrib" type="number" step="0.5" value="${fin.merchandiseContribution ?? 0}" /></div>
-        <div class="field"><label>Prize Money ($)</label><input id="tPrize" type="number" step="1000" value="${fin.prizeMoney ?? 0}" /></div>
-        <div class="field"><label>Sponsor Bonus ($)</label><input id="tSponsor" type="number" step="1000" value="${fin.sponsorBonus ?? 0}" /></div>
-        <div class="field"><label>Buyout Expenses ($)</label><input id="tBuyoutExp" type="number" step="1000" value="${fin.buyoutAndSignOnExpenses ?? 0}" /></div>
-        <div class="field"><label>Buyout Income ($)</label><input id="tBuyoutInc" type="number" step="1000" value="${fin.buyoutIncome ?? 0}" /></div>
+        <div class="field"><label>Current Balance ($)</label><input id="tBalance" type="number" min="-2000000000" max="2000000000" step="10000" value="${fin.currentBalance ?? 0}" /></div>
+        <div class="field"><label>Owner Contribution (Tier 1-20)</label><input id="tOwnerContrib" type="number" min="1" max="20" step="0.5" value="${fin.ownerContribution ?? 1}" /></div>
+        <div class="field"><label>Owner Multiplier (0-10)</label><input id="tOwnerMult" type="number" min="0" max="10" step="0.05" value="${fin.ownerContributionMultipler ?? 1}" /></div>
+        <div class="field"><label>Merch Contribution (Tier 1-20)</label><input id="tMerchContrib" type="number" min="1" max="20" step="0.5" value="${fin.merchandiseContribution ?? 1}" /></div>
+        <div class="field"><label>Prize Money ($)</label><input id="tPrize" type="number" min="0" max="2000000000" step="1000" value="${fin.prizeMoney ?? 0}" /></div>
+        <div class="field"><label>Sponsor Bonus ($)</label><input id="tSponsor" type="number" min="0" max="2000000000" step="1000" value="${fin.sponsorBonus ?? 0}" /></div>
+        <div class="field"><label>Buyout Expenses ($)</label><input id="tBuyoutExp" type="number" min="0" max="2000000000" step="1000" value="${fin.buyoutAndSignOnExpenses ?? 0}" /></div>
+        <div class="field"><label>Buyout Income ($)</label><input id="tBuyoutInc" type="number" min="0" max="2000000000" step="1000" value="${fin.buyoutIncome ?? 0}" /></div>
       </div>
     </div>
 
@@ -1762,14 +1768,14 @@ async function applyTeamChanges() {
         hiringBias: Number($("tHiringBias").value || 0),
       },
       teamFinances: {
-        currentBalance: Number($("tBalance").value || 0),
-        ownerContribution: Number($("tOwnerContrib").value || 0),
-        ownerContributionMultipler: Number($("tOwnerMult").value || 1),
-        merchandiseContribution: Number($("tMerchContrib").value || 0),
-        prizeMoney: Number($("tPrize").value || 0),
-        sponsorBonus: Number($("tSponsor").value || 0),
-        buyoutAndSignOnExpenses: Number($("tBuyoutExp").value || 0),
-        buyoutIncome: Number($("tBuyoutInc").value || 0),
+        currentBalance: Math.max(-2000000000, Math.min(2000000000, Math.round(Number($("tBalance").value || 0)))),
+        ownerContribution: Math.max(1, Math.min(20, Number($("tOwnerContrib").value || 1))),
+        ownerContributionMultipler: Math.max(0, Math.min(10, Number($("tOwnerMult").value ?? 1))),
+        merchandiseContribution: Math.max(1, Math.min(20, Number($("tMerchContrib").value || 1))),
+        prizeMoney: Math.max(0, Math.min(2000000000, Math.round(Number($("tPrize").value || 0)))),
+        sponsorBonus: Math.max(0, Math.min(2000000000, Math.round(Number($("tSponsor").value || 0)))),
+        buyoutAndSignOnExpenses: Math.max(0, Math.min(2000000000, Math.round(Number($("tBuyoutExp").value || 0)))),
+        buyoutIncome: Math.max(0, Math.min(2000000000, Math.round(Number($("tBuyoutInc").value || 0)))),
       },
       teamCohesion: {
         mainLanguage: Number($("tMainLang").value || 13),
@@ -2077,6 +2083,7 @@ function bindEvents() {
   $("scBlowoutFilterMode").addEventListener("change", renderShowcaseBlowoutTable);
   $("scAwardsFilterMode").addEventListener("change", renderShowcaseAwardsTable);
   $("scPolicyFilterMode").addEventListener("change", renderShowcaseTransfers);
+  $("scEngineExcludeUser")?.addEventListener("change", renderShowcaseEngineAudit);
 
   // Strength & Realism Events
   document.querySelectorAll(".subtab-btn[data-rsubtab]").forEach((btn) => {
@@ -3476,6 +3483,7 @@ function renderBugShowcase() {
   renderShowcaseAwardsTable();
   renderShowcaseTransfers();
   renderShowcaseStability();
+  renderShowcaseEngineAudit();
   renderShowcaseFindings();
 }
 
@@ -3913,6 +3921,208 @@ function renderShowcaseStability() {
     : `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px;">No high-churn teams matching filter.</td></tr>`;
 }
 
+function renderShowcaseEngineAudit() {
+  const e = state.showcaseData?.engineAudit;
+  const kpiGrid = $("scEngineKpiGrid");
+  if (!e || !kpiGrid) return;
+
+  const aiOnly = Boolean($("scEngineExcludeUser")?.checked ?? true);
+  const q = ($("showcaseFilterQ")?.value || "").trim().toLowerCase();
+
+  // 1. Context Banner (User Superteam + Custom DB Transparency)
+  const userLabel = e.userTeamName ? `${escapeHtml(e.userTeamName)} (#${e.userTeamId})` : "None";
+  const skewMsg = aiOnly && e.userTeamId
+    ? `<strong>Anti-Skew Active:</strong> Excluding user club <strong>${userLabel}</strong> — showing pure AI-only matches &amp; players.`
+    : e.userTeamId
+    ? `<strong>All Clubs Included:</strong> Includes user club <strong>${userLabel}</strong> (toggle checkbox to isolate AI behavior).`
+    : `<strong>All Clubs:</strong> No user-controlled club set in this save.`;
+  const dbMsg = e.customDatabase
+    ? `Custom DB <span class="mono">"${escapeHtml(e.customDatabase)}"</span> loaded — weapon tier audit runs dynamically on this save's own weapon table; all C# IL engine bugs in <span class="mono">Assembly-CSharp.dll</span> apply to both vanilla &amp; custom saves.`
+    : `Standard DB loaded — weapon audit runs dynamically on this save's weapon table.`;
+  $("scEngineContextBanner").innerHTML = `${skewMsg} &middot; ${dbMsg}`;
+
+  // 2. KPI Cards
+  const lowLbPct = aiOnly ? e.r14LowLbAiPct : e.r14LowLbAllPct;
+  const maxLbPct = aiOnly ? e.r14MaxLbAiPct : e.r14MaxLbAllPct;
+  const multLb = aiOnly ? e.r14MultAi : e.r14MultAll;
+  const tPisPct = aiOnly ? e.tPistolAiPct : e.tPistolAllPct;
+  const tPisW = aiOnly ? e.tPistolAiW : e.tPistolAllW;
+  const tPisN = aiOnly ? e.tPistolAiN : e.tPistolAllN;
+
+  const cards = [
+    [
+      "Sniper Kills Recorded",
+      `${Number(e.sniperKills || 0).toLocaleString()}`,
+      `${e.sniperKillPct ?? 0}% of ${Number(e.totalKills || 0).toLocaleString()} kills — checks dead victim's wiped gun`,
+    ],
+    [
+      "Flash Assists Recorded",
+      `${Number(e.flashAssists || 0).toLocaleString()}`,
+      `${e.flashAssistPct ?? 0}% across ${Number(e.totalRounds || 0).toLocaleString()} rounds — no SetFlashAssists() exists`,
+    ],
+    [
+      "Time-Out Rounds (CT Clock)",
+      `${Number(e.timeoutWins || 0).toLocaleString()}`,
+      `${e.timeoutWinPct ?? 0}% vs ~6% CS2 pro — stage 4 hardcodes commit=1.0`,
+    ],
+    [
+      "Halftime $3.4k R14 Surge",
+      `${maxLbPct ?? 0}% vs ${lowLbPct ?? 0}%`,
+      `${multLb ?? 0}x R14 win% for R13 pistol loser carrying Half-1 loss bonus`,
+    ],
+    [
+      "Close T-Side Pistol Win %",
+      `${tPisPct ?? 50}%`,
+      `${tPisW || 0}/${tPisN || 0} pistols (${aiOnly ? "AI-only" : "All"} close) vs ~50% CS2`,
+    ],
+    [
+      "Clutches / Saves / Fullbuys",
+      `${e.clutchesWonPerMap ?? 0} / ${e.savesPerMap ?? 0} / ${e.fullbuysPerMap ?? 0}`,
+      `per map · ${e.clutchKillSharePct ?? 0}% clutch kills · ${e.fullbuyTeamRoundPct ?? 0}% fullbuys`,
+    ],
+  ];
+  kpiGrid.innerHTML = cards
+    .map(
+      ([lbl, val, sub]) => `
+      <div class="kpi-card">
+        <div class="kpi-label">${escapeHtml(lbl)}</div>
+        <div class="kpi-val">${escapeHtml(val)}</div>
+        <div class="kpi-sub">${escapeHtml(sub)}</div>
+      </div>`
+    )
+    .join("");
+
+  // 3. Halftime Loss-Bonus Carryover Bars
+  $("scEngineHalftimeTag").textContent = `${multLb ?? 0}x ($3.4k vs $1.4k)`;
+  const htRows = e.halftimeLossBonus || [];
+  $("scEngineHalftimeBars").innerHTML = htRows.some((r) => (aiOnly ? r.aiTotal : r.allTotal) > 0)
+    ? htRows
+        .map((r) => {
+          const w = aiOnly ? r.aiWins : r.allWins;
+          const tot = aiOnly ? r.aiTotal : r.allTotal;
+          const pct = aiOnly ? r.aiPct : r.allPct;
+          const fillW = Math.min(100, (Number(pct || 0) / 55.0) * 100);
+          const proW = Math.min(100, (18.0 / 55.0) * 100);
+          return `<div class="bench-compare-row">
+            <div class="bench-compare-head">
+              <strong>Carried Half-1 Loss Bonus: $${Number(r.lossBonus).toLocaleString()}</strong>
+              <span><strong class="${pct >= 30 ? "stat-bad" : ""}">${pct}%</strong> <span class="muted">(${w}/${tot})</span></span>
+            </div>
+            <div class="bench-track" title="Green line = ~18% normal CS2 Round-14 eco win rate">
+              <div class="${pct >= 25 ? "bench-fill-save" : "bench-fill-streak"}" style="width:${fillW.toFixed(1)}%;"></div>
+              <div class="bench-marker-pro" style="left:${proW.toFixed(1)}%;"></div>
+            </div>
+          </div>`;
+        })
+        .join("")
+    : `<div class="muted">Not enough close Half-2 maps yet.</div>`;
+
+  // 4. Close-Match Map Side Balance Table
+  const mapRows = (e.mapSideBalance || []).filter(
+    (r) => !q || `${r.mapName} ${r.cs2ExpectedSide}`.toLowerCase().includes(q)
+  );
+  $("scEngineMapSideBody").innerHTML = mapRows.length
+    ? mapRows
+        .map((r) => {
+          const tPct = aiOnly ? r.tAiPct : r.tAllPct;
+          const tPis = aiOnly ? r.tPistolAiPct : r.tPistolAllPct;
+          const rds = aiOnly ? r.aiRounds : r.allRounds;
+          let verdictPill = '<span class="tag-pill ok">BALANCED</span>';
+          if (r.isCs2CtExpected && tPct >= 51.5) {
+            verdictPill = '<span class="tag-pill err">INVERTED</span>';
+          } else if (tPct >= 53.0) {
+            verdictPill = '<span class="tag-pill warn">HEAVY T</span>';
+          }
+          return `<tr>
+            <td><strong>${escapeHtml(r.mapName)}</strong></td>
+            <td class="mono"><span class="${tPct >= 53 ? "stat-bad" : ""}">${tPct}% T</span></td>
+            <td class="mono"><span class="${tPis >= 58 ? "stat-bad" : ""}">${tPis}%</span></td>
+            <td class="mono">${Number(rds || 0).toLocaleString()}</td>
+            <td>${escapeHtml(r.cs2ExpectedSide)}</td>
+            <td>${verdictPill}</td>
+          </tr>`;
+        })
+        .join("")
+    : `<tr><td colspan="6" class="muted" style="text-align:center;padding:16px;">No close-match map data matching filter.</td></tr>`;
+
+  // 5. 18-Skill Dead-Stat OLS Regression Table
+  const ols = aiOnly ? (e.skillOlsAi || e.skillOlsAll) : (e.skillOlsAll || e.skillOlsAi);
+  $("scEngineOlsMeta").textContent = ols && ols.n
+    ? `R² = ${ols.r2} · n = ${ols.n} players (>=${ols.minRounds} rds) · ${aiOnly && e.userTeamName ? "Excl. " + e.userTeamName : "All teams"}`
+    : `Insufficient qualified players for regression (n = ${ols?.n || 0})`;
+  const olsRows = (ols?.rows || []).filter(
+    (r) => !q || `${r.label} ${r.key} ${r.badge} ${r.note}`.toLowerCase().includes(q)
+  );
+  $("scEngineSkillOlsBody").innerHTML = olsRows.length
+    ? olsRows
+        .map((r) => {
+          let pillCls = "info";
+          if (r.status === "dead_engine" || r.status === "trap") pillCls = "err";
+          else if (r.status === "dead_sim") pillCls = "warn";
+          else if (r.status === "active") pillCls = "ok";
+          const tCls = r.tStat >= 2.5 ? "stat-ok" : r.tStat <= -2.5 ? "stat-bad" : "muted";
+          const betaStr = `${r.beta >= 0 ? "+" : ""}${Number(r.beta).toFixed(4)}`;
+          const tStr = `${r.tStat >= 0 ? "+" : ""}${Number(r.tStat).toFixed(2)}`;
+          return `<tr>
+            <td><strong>${escapeHtml(r.label)}</strong> <span class="muted" style="font-size:11px;">(${escapeHtml(r.group)})</span></td>
+            <td class="mono">${betaStr}</td>
+            <td class="mono ${tCls}">${tStr}</td>
+            <td><span class="tag-pill ${pillCls}">${escapeHtml(r.badge)}</span></td>
+            <td style="font-size:12px;">${escapeHtml(r.note)}</td>
+          </tr>`;
+        })
+        .join("")
+    : `<tr><td colspan="5" class="muted" style="text-align:center;padding:16px;">Not enough played rounds/players yet (need >=24 players).</td></tr>`;
+
+  // 6. Inverted Youth Aging Curve Table
+  const ageRows = aiOnly ? (e.ageCurveAi || []) : (e.ageCurveAll || []);
+  const age1718 = aiOnly ? e.age17_18OverPotAiPct : e.age17_18OverPotAllPct;
+  const age24 = aiOnly ? e.age24OverPotAiPct : e.age24OverPotAllPct;
+  $("scEngineAgeMeta").textContent = `Age 17-18 > Pot: ${age1718 ?? 0}% vs Age 24 Peak: ${age24 ?? 0}% · ${e.totalSkillsOver20 || 0} skills > 20.0`;
+  $("scEngineAgeBody").innerHTML = ageRows.length
+    ? ageRows
+        .map((r) => {
+          const isYoungOvershoot = r.age <= 20 && r.overPotPct >= 50;
+          const mechStr = `${r.avgMechDiff >= 0 ? "+" : ""}${Number(r.avgMechDiff).toFixed(3)}`;
+          const mentStr = `${r.avgMentDiff >= 0 ? "+" : ""}${Number(r.avgMentDiff).toFixed(3)}`;
+          return `<tr>
+            <td class="mono"><strong>Age ${r.age}</strong>${isYoungOvershoot ? ' <span class="tag-pill err">OVERSHOOT</span>' : ""}</td>
+            <td class="mono">${r.count}</td>
+            <td class="mono ${r.avgMechDiff > 0.1 ? "stat-bad" : ""}">${mechStr}</td>
+            <td class="mono ${r.avgMentDiff > 0.1 ? "stat-bad" : ""}">${mentStr}</td>
+            <td class="mono">${r.overPotPct}% <span class="muted">(${r.overPotCount}/${r.count})</span></td>
+            <td class="mono">${r.skillsOver20 > 0 ? `<span class="stat-bad">${r.skillsOver20}</span>` : "0"}</td>
+          </tr>`;
+        })
+        .join("")
+    : `<tr><td colspan="6" class="muted" style="text-align:center;padding:16px;">No player age/potential data available.</td></tr>`;
+
+  // 7. Dynamic Weapon Buy-Engine & Tier Audit
+  const wa = e.weaponAudit || {};
+  $("scEngineWeaponMeta").textContent = `${wa.unbuyableCount || 0} unbuyable / ${wa.totalWeapons || 0} weapons · ${wa.customDatabase ? `DB: ${wa.customDatabase}` : "Standard DB"}`;
+  const constNotes = wa.engineConstants || [];
+  $("scEngineWeaponNotes").innerHTML = constNotes.length
+    ? `<strong>Hard-coded Engine Rules:</strong> ${constNotes.map((n) => escapeHtml(n)).join(" &nbsp;|&nbsp; ")}`
+    : "";
+  const combinedWeapons = [...(wa.unbuyableWeapons || []), ...(wa.pistolAnomalies || [])].filter(
+    (w) => !q || `${w.name} ${w.typeLabel} ${w.category} ${w.diagnosis}`.toLowerCase().includes(q)
+  );
+  $("scEngineWeaponsBody").innerHTML = combinedWeapons.length
+    ? combinedWeapons
+        .map((w) => {
+          const isUnbuy = w.category === "UNBUYABLE";
+          return `<tr>
+            <td><strong>${escapeHtml(w.name)}</strong></td>
+            <td class="mono">${escapeHtml(w.typeLabel)} · ${escapeHtml(w.sideLabel)} · Tier ${w.tier}</td>
+            <td class="mono">$${Number(w.price || 0).toLocaleString()}</td>
+            <td><span class="tag-pill ${isUnbuy ? "err" : "warn"}">${escapeHtml(w.category)}</span></td>
+            <td style="font-size:12px;">${escapeHtml(w.diagnosis)}</td>
+          </tr>`;
+        })
+        .join("")
+    : `<tr><td colspan="5" class="muted" style="text-align:center;padding:16px;">No unbuyable or pistol-tier anomalies detected in this weapon DB.</td></tr>`;
+}
+
 function renderShowcaseFindings() {
   const sections = state.showcaseData?.findings || [];
   const q = ($("showcaseFilterQ").value || "").trim().toLowerCase();
@@ -3962,6 +4172,14 @@ async function copyShowcaseMarkdown() {
   const a = d.awards || {};
   const t = d.transfers || {};
   const s = d.stability || {};
+  const e = d.engineAudit || {};
+  const aiOnly = Boolean($("scEngineExcludeUser")?.checked ?? true);
+  const ols = aiOnly ? (e.skillOlsAi || e.skillOlsAll || {}) : (e.skillOlsAll || e.skillOlsAi || {});
+  const deadList = (ols.rows || [])
+    .filter((r) => r.status === "dead_engine" || r.status === "dead_sim" || r.status === "trap")
+    .map((r) => `${r.label} (${r.badge}, t=${r.tStat >= 0 ? "+" : ""}${r.tStat})`)
+    .join(", ");
+  const wa = e.weaponAudit || {};
   const lines = [
     `# CS Manager Save Bug Showcase (${state.summary?.fileName || "save"})`,
     ``,
@@ -3993,7 +4211,15 @@ async function copyShowcaseMarkdown() {
       (r) => `- \`${r.playerName}\` -> **${r.teamName}** ($${r.fee.toLocaleString()}): **${r.activeDays}d (${r.activeMonths}m)**, ${r.matchesPlayed} matches — ${r.outcome}`
     ),
     ``,
-    `## 5. Documented Engine Root Causes & Findings`,
+    `## 5. Hidden Engine & CS2 Bugs Audit (${aiOnly ? "AI-Only Anti-Skew" : "All Clubs"})`,
+    `- **Zero-Tracked Counters**: **${e.sniperKills || 0}** sniper kills / ${e.totalKills || 0} kills · **${e.flashAssists || 0}** flash assists · **${e.timeoutWins || 0}** clock time-out wins across ${e.totalRounds || 0} rounds`,
+    `- **Halftime Loss-Bonus Carryover**: R13 pistol loser wins R14 **${aiOnly ? e.r14LowLbAiPct : e.r14LowLbAllPct}%** carrying $1,400 vs **${aiOnly ? e.r14MaxLbAiPct : e.r14MaxLbAllPct}%** carrying $3,400 (**${aiOnly ? e.r14MultAi : e.r14MultAll}x**)`,
+    `- **Close T-Side Pistol / Gun**: **${aiOnly ? e.tPistolAiPct : e.tPistolAllPct}%** T pistol win rate · **${aiOnly ? e.tGunAiPct : e.tGunAllPct}%** T gun round win rate`,
+    `- **Youth Over-Potential Inversion**: Ages 17-18 **${aiOnly ? e.age17_18OverPotAiPct : e.age17_18OverPotAllPct}%** > potential vs Age 24 **${aiOnly ? e.age24OverPotAiPct : e.age24OverPotAllPct}%** (${e.totalSkillsOver20 || 0} skills > 20.0)`,
+    `- **18-Skill OLS (R²=${ols.r2 || 0}, n=${ols.n || 0})**: ${deadList || "n/a"}`,
+    `- **Unbuyable Weapons (${wa.unbuyableCount || 0}/${wa.totalWeapons || 0})**: ${(wa.unbuyableWeapons || []).map((w) => w.name).join(", ") || "None"}`,
+    ``,
+    `## 6. Documented Engine Root Causes & Findings (23 Findings)`,
     ...(d.findings || []).flatMap((sec) => [
       `### ${sec.category}`,
       ...(sec.items || []).map(

@@ -697,6 +697,7 @@
         <button class="subtab-btn" data-bsubtab="awards">Undeserved MVPs &amp; EVPs</button>
         <button class="subtab-btn" data-bsubtab="transfers">Unexplainable AI Transfers &amp; Benches</button>
         <button class="subtab-btn" data-bsubtab="stability">We Don&apos;t Believe In Squad Stability</button>
+        <button class="subtab-btn" data-bsubtab="engine">Hidden Engine &amp; CS2 Bugs</button>
         <button class="subtab-btn" data-bsubtab="findings">Root Causes &amp; Game Findings</button>
       </div>
 
@@ -931,6 +932,137 @@
         </div>
       </div>
 
+      <!-- Subtab: Hidden Engine & CS2 Mechanics Audit -->
+      <div id="bsubtab-engine" class="bsubtab-panel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Hidden Engine &amp; CS2 Mechanics Audit</h3>
+              <div class="muted" style="font-size:12px;">Hard-coded <span class="mono">Assembly-CSharp.dll</span> bugs &amp; CS2 rule violations verified against this save with anti-skew controls.</div>
+            </div>
+            <label class="checkbox-row" style="padding-top:0;">
+              <input id="scEngineExcludeUser" type="checkbox" checked />
+              <span>Exclude User Team (AI-Only Anti-Skew)</span>
+            </label>
+          </div>
+          <div id="scEngineContextBanner" class="info-banner"></div>
+        </div>
+
+        <div class="kpi-grid" id="scEngineKpiGrid" style="margin-top:12px;"></div>
+
+        <div class="two-col" style="margin-top:12px;">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Halftime Loss-Bonus Carryover Proof</h3>
+                <div class="muted" style="font-size:12px;">Round 14 win % of Round 13 pistol loser in close matches (0.42&ndash;0.58 odds)</div>
+              </div>
+              <span id="scEngineHalftimeTag" class="badge">0x</span>
+            </div>
+            <div id="scEngineHalftimeBars"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Close-Match Map Side Balance vs CS2</h3>
+                <div class="muted" style="font-size:12px;">Regulation R1&ndash;R24 in 45&ndash;55% pre-match odds series</div>
+              </div>
+              <span class="muted" style="font-size:12px;">Green/Yellow/Red vs Real CS2</span>
+            </div>
+            <div class="table-wrap" style="max-height:360px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Map</th>
+                    <th>T-Side Win %</th>
+                    <th>T Pistol %</th>
+                    <th>Rounds</th>
+                    <th>Real CS2 Expected</th>
+                    <th>Verdict</th>
+                  </tr>
+                </thead>
+                <tbody id="scEngineMapSideBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col" style="margin-top:12px;">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">18-Skill Dead-Stat Regression (OLS &rarr; Match Rating)</h3>
+                <div id="scEngineOlsMeta" class="muted" style="font-size:12px;"></div>
+              </div>
+            </div>
+            <div class="table-wrap" style="max-height:430px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Skill</th>
+                    <th>&beta; / pt</th>
+                    <th>t-stat</th>
+                    <th>Status</th>
+                    <th>Engine Behavior (Assembly-CSharp.dll)</th>
+                  </tr>
+                </thead>
+                <tbody id="scEngineSkillOlsBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Inverted Youth Aging Curve (Skill &minus; Potential)</h3>
+                <div id="scEngineAgeMeta" class="muted" style="font-size:12px;"></div>
+              </div>
+            </div>
+            <div class="table-wrap" style="max-height:430px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Age</th>
+                    <th>Players</th>
+                    <th>Mech &minus; Pot</th>
+                    <th>Ment &minus; Pot</th>
+                    <th>&gt; Potential</th>
+                    <th>Skills &gt; 20</th>
+                  </tr>
+                </thead>
+                <tbody id="scEngineAgeBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:12px;">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Dynamic Weapon Buy-Engine &amp; Tier Audit</h3>
+              <div class="muted" style="font-size:12px;">Replicates <span class="mono">WeaponFunctions::GetBestWeaponAffordable</span> dynamically against this save&apos;s own weapon table.</div>
+            </div>
+            <span id="scEngineWeaponMeta" class="badge">0 unbuyable</span>
+          </div>
+          <div id="scEngineWeaponNotes" class="warn-banner"></div>
+          <div class="table-wrap" style="max-height:380px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Weapon</th>
+                  <th>Type / Side / Tier</th>
+                  <th>Price</th>
+                  <th>Category</th>
+                  <th>Engine / DB Diagnosis</th>
+                </tr>
+              </thead>
+              <tbody id="scEngineWeaponsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
       <!-- Subtab: Combined Root Causes & Game Findings -->
       <div id="bsubtab-findings" class="bsubtab-panel">
         <div class="card">
@@ -939,7 +1071,7 @@
               <h3 class="card-title">Complete Bug Root Causes &amp; Decompiled Game Findings</h3>
               <div class="muted" style="font-size:12px;">Unified dossier combining reverse-engineered <span class="mono">Assembly-CSharp.dll</span> mechanics, save-format pitfalls, live impact in this save, and suggested fixes.</div>
             </div>
-            <span id="scFindingsCount" class="pill">13 findings</span>
+            <span id="scFindingsCount" class="pill">23 findings</span>
           </div>
           <div id="scFindingsContainer"></div>
         </div>

@@ -202,3 +202,20 @@ RELATIONSHIP_TYPES = {
     3: "Strong Bond",
     4: "Chemistry Link",
 }
+
+GAME_VERSION = "1.12001"
+
+LOGO_TYPES = {
+    0: "None",
+    1: "Tournament",
+    2: "Team",
+    3: "CSTV",
+    4: "Sponsor",
+}
+
+WORKSHOP_CATEGORIES = {
+    0: "Database",
+    1: "Game Balance",
+    2: "Weapons",
+    3: "Strats",
+}

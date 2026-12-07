@@ -18,6 +18,7 @@ if str(ROOT_DIR) not in sys.path:
 
 import gamedata as gd  # noqa: E402
 from save_engine import (  # noqa: E402
+    _INT32_MAX,
     BACKUPS_DIR,
     DEFAULT_SAVES_DIR,
     SaveSession,
@@ -539,6 +540,14 @@ class StudioSession(SaveSession):
         prof["team"] = tid
         prof["nextMatchId"] = 0
         self.rebuild_indices()
+        target_team = self.teams_by_id.get(tid)
+        if target_team:
+            self._audit_and_fix_team_sponsors(
+                target_team,
+                is_user_team=True,
+                t_index=self._build_tournament_sponsor_index(),
+                fix=True,
+            )
         self.dirty = True
         return self.get_career_hq()
 
@@ -688,23 +697,45 @@ class StudioSession(SaveSession):
                 "players": [self.players_by_id.get(pid, {}).get("name", f"#{pid}") for pid in (th.get("winningPlayerIds") or [])],
             })
 
+        t_index = self._build_tournament_sponsor_index()
+        bonus_tournaments = self._list_bonus_tournaments(t_index)
+
         catalog = [
             {
                 "id": int(sp.get("id", 0)),
                 "name": sp.get("name", ""),
+                "logo": str(sp.get("logo", "") or ""),
                 "reputation": int(sp.get("reputation", 1) or 1),
                 "fixedMonthlyContribution": int(sp.get("fixedMonthlyContribution", 0) or 0),
                 "bonusPayout": int(sp.get("bonusPayout", 0) or 0),
                 "bonusPositionRequirement": int(sp.get("bonusPositionRequirement", 4) or 4),
+                "potentialBonusTournamentTemplate": int(sp.get("potentialBonusTournamentTemplate", 0) or 0),
             }
             for sp in self.data.get("sponsors", {}).get("sponsors", [])
         ]
         catalog.sort(key=lambda x: (-x["reputation"], -x["fixedMonthlyContribution"], x["name"]))
 
+        sponsors_out = copy.deepcopy(t.get("sponsors") or [])
+        for sp in sponsors_out:
+            btid = int(sp.get("bonusTournamentId", 0) or 0)
+            pos_req = int(sp.get("bonusPositionRequirement", 1) or 1)
+            t_info = t_index.get(btid)
+            valid_bt = bool(
+                t_info
+                and t_info["stageCount"] >= 1
+                and t_info["maxStageParticipants"] >= 1
+                and 1 <= pos_req <= t_info["maxStageParticipants"]
+            )
+            sp["_bonusTournamentName"] = t_info["name"] if t_info else f"Missing / Invalid (#{btid})"
+            sp["_bonusTournamentValid"] = valid_bt
+            sp["_bonusTournamentMaxPos"] = int(t_info["maxStageParticipants"]) if t_info else 0
+            sp["_dealLengthValid"] = self._is_valid_datetime(sp.get("dealLength"))
+
         base["pro"] = {
             "rankingHistory": [int(x) for x in (t.get("rankingHistory") or [])[-36:]],
-            "sponsors": copy.deepcopy(t.get("sponsors") or []),
+            "sponsors": sponsors_out,
             "sponsorCatalog": catalog,
+            "bonusTournaments": bonus_tournaments,
             "trophies": trophies,
             "squadHealth": {
                 "avgBurnout": round(sum(_player_burnout_total(p) for p in all_p) / max(len(all_p), 1), 3) if all_p else 0.0,
@@ -721,56 +752,254 @@ class StudioSession(SaveSession):
             raise ValueError(f"Team {team_id} not found.")
         mode = str(payload.get("mode", "update")).lower()
         sponsors = t.setdefault("sponsors", [])
-        self.create_snapshot(f"Before Sponsor {mode}: {t.get('name', team_id)}")
-        cur_dt = self.data.get("datetime", {"hour": 0, "day": 15, "month": 1, "year": 2027}) if self.data else {}
+        cur_dt = self._sanitize_datetime(
+            self.data.get("datetime") if self.data else None,
+            {"hour": 0, "day": 15, "month": 1, "year": 2026},
+        )
+        t_index = self._build_tournament_sponsor_index()
+
+        def _validate_explicit_tid(pref_tid: int) -> None:
+            if pref_tid > 0:
+                info = t_index.get(pref_tid)
+                if not info or info["stageCount"] < 1 or info["maxStageParticipants"] < 1:
+                    raise ValueError(f"Bonus tournament #{pref_tid} is invalid or has no stages.")
 
         if mode == "delete":
             idx = int(payload.get("index", -1))
             if idx < 0 or idx >= len(sponsors):
                 raise ValueError(f"Sponsor index {idx} out of range.")
+            self.create_snapshot(f"Before Sponsor {mode}: {t.get('name', team_id)}")
             sponsors.pop(idx)
         elif mode == "add":
+            cat_list = self.data.get("sponsors", {}).get("sponsors", []) if self.data else []
+            default_logo = next((str(s.get("logo", "")) for s in cat_list if s.get("logo")), "axe")
             cat_id = int(payload.get("sponsorId", 0) or 0)
-            template_sp = next((copy.deepcopy(s) for s in self.data.get("sponsors", {}).get("sponsors", []) if int(s.get("id", 0)) == cat_id), None)
+            template_sp = next(
+                (copy.deepcopy(s) for s in cat_list if int(s.get("id", 0) or 0) == cat_id),
+                None,
+            )
             if not template_sp:
                 template_sp = {
                     "id": cat_id or 1,
-                    "reputation": int(payload.get("reputation", 5) or 5),
+                    "reputation": int(_clamp(int(payload.get("reputation", 5) or 5), 1, 10)),
                     "name": str(payload.get("name", "Custom Sponsor")).strip() or "Custom Sponsor",
-                    "logo": str(payload.get("logo", "custom")),
-                    "expiry": {"hour": 0, "day": 1, "month": 1, "year": 2026},
-                    "dealLength": {"hour": 0, "day": 15, "month": 6, "year": int(cur_dt.get("year", 2026)) + 1},
+                    "logo": str(payload.get("logo", "") or "").strip() or default_logo,
+                    "expiry": self._add_days_to_dt(cur_dt, 14),
+                    "dealLength": {"hour": 13, "day": 15, "month": 6, "year": cur_dt["year"] + 1},
                     "fixedMonthlyContribution": 50000,
                     "potentialBonusTournamentTemplate": 9,
                     "bonusTournamentId": 0,
                     "bonusPositionRequirement": 4,
                     "bonusPayout": 100000,
-                    "slot": len(sponsors) + 1,
+                    "slot": 0,
                     "accepted": True,
                 }
-            if "fixedMonthlyContribution" in payload:
-                template_sp["fixedMonthlyContribution"] = max(0, int(payload["fixedMonthlyContribution"]))
-            if "bonusPayout" in payload:
-                template_sp["bonusPayout"] = max(0, int(payload["bonusPayout"]))
-            if "bonusPositionRequirement" in payload:
-                template_sp["bonusPositionRequirement"] = max(1, int(payload["bonusPositionRequirement"]))
-            if "endYear" in payload:
-                template_sp.setdefault("dealLength", {})["year"] = int(payload["endYear"])
-            template_sp["accepted"] = True
-            template_sp["slot"] = int(payload.get("slot", len(sponsors) + 1))
+            if not str(template_sp.get("logo", "") or "").strip():
+                template_sp["logo"] = default_logo
+
+            accepted = bool(payload.get("accepted", True))
+            req_slot = int(payload.get("slot", 0) or 0)
+            replace_slot = bool(payload.get("replaceSlot", False))
+            pop_idx: int | None = None
+
+            if accepted:
+                used_slots = {
+                    int(s.get("slot", 0) or 0): i
+                    for i, s in enumerate(sponsors)
+                    if s.get("accepted") and int(s.get("slot", 0) or 0) in (1, 2, 3)
+                }
+                if req_slot in (1, 2, 3):
+                    if req_slot in used_slots:
+                        if replace_slot:
+                            pop_idx = used_slots[req_slot]
+                        else:
+                            raise ValueError(
+                                f"Sponsor slot {req_slot} is already occupied. Enable replace or remove the existing sponsor first."
+                            )
+                    assigned_slot = req_slot
+                else:
+                    free_slot = next((s for s in (1, 2, 3) if s not in used_slots), None)
+                    if free_slot is None:
+                        raise ValueError(
+                            "All 3 active sponsor slots (1-3) are occupied. Pick a slot to replace, remove an existing sponsor, or add as a Waiting Offer."
+                        )
+                    assigned_slot = free_slot
+            else:
+                waiting_cnt = sum(1 for s in sponsors if not s.get("accepted"))
+                if waiting_cnt >= 3:
+                    raise ValueError(
+                        "Team already has 3 waiting sponsor offers (game UI limit). Accept or remove one first."
+                    )
+                assigned_slot = 0
+
+            pref_tid = int(payload.get("bonusTournamentId", 0) or 0)
+            _validate_explicit_tid(pref_tid)
+
+            if "reputation" in payload and payload["reputation"] is not None:
+                template_sp["reputation"] = int(_clamp(int(payload["reputation"]), 1, 10))
+            else:
+                template_sp["reputation"] = int(_clamp(int(template_sp.get("reputation", 5) or 5), 1, 10))
+            if "fixedMonthlyContribution" in payload and payload["fixedMonthlyContribution"] is not None:
+                template_sp["fixedMonthlyContribution"] = max(0, min(_INT32_MAX, int(payload["fixedMonthlyContribution"])))
+            else:
+                template_sp["fixedMonthlyContribution"] = max(
+                    0, min(_INT32_MAX, int(template_sp.get("fixedMonthlyContribution", 50000) or 0))
+                )
+            if "bonusPayout" in payload and payload["bonusPayout"] is not None:
+                template_sp["bonusPayout"] = max(0, min(_INT32_MAX, int(payload["bonusPayout"])))
+            else:
+                template_sp["bonusPayout"] = max(0, min(_INT32_MAX, int(template_sp.get("bonusPayout", 100000) or 0)))
+
+            pos_req = max(
+                1,
+                int(
+                    payload["bonusPositionRequirement"]
+                    if ("bonusPositionRequirement" in payload and payload["bonusPositionRequirement"] is not None)
+                    else (template_sp.get("bonusPositionRequirement", 4) or 4)
+                ),
+            )
+            excl_tids = {
+                int(s.get("bonusTournamentId", 0) or 0)
+                for i, s in enumerate(sponsors)
+                if i != pop_idx
+            }
+            chosen, clamped_pos, suggested_dl = self._pick_valid_bonus_tournament(
+                preferred_tid=pref_tid,
+                template_id=int(template_sp.get("potentialBonusTournamentTemplate", 0) or 0),
+                sponsor_rep=int(template_sp["reputation"]),
+                pos_req=pos_req,
+                exclude_tids=excl_tids,
+                t_index=t_index,
+            )
+
+            template_sp["bonusTournamentId"] = chosen["id"]
+            template_sp["potentialBonusTournamentTemplate"] = chosen["template"]
+            template_sp["bonusPositionRequirement"] = clamped_pos
+
+            dl_in = copy.deepcopy(suggested_dl)
+            if "endYear" in payload and payload["endYear"] is not None:
+                dl_in["year"] = max(2020, min(2150, int(payload["endYear"])))
+            if "endMonth" in payload and payload["endMonth"] is not None:
+                dl_in["month"] = max(1, min(12, int(payload["endMonth"])))
+            template_sp["dealLength"] = self._sanitize_datetime(dl_in, suggested_dl)
+            template_sp["expiry"] = self._sanitize_datetime(self._add_days_to_dt(cur_dt, 14), cur_dt)
+            template_sp["accepted"] = accepted
+            template_sp["slot"] = assigned_slot
+
+            self.create_snapshot(f"Before Sponsor {mode}: {t.get('name', team_id)}")
+            if pop_idx is not None:
+                sponsors.pop(pop_idx)
             sponsors.append(template_sp)
         elif mode == "update":
             idx = int(payload.get("index", -1))
             if idx < 0 or idx >= len(sponsors):
                 raise ValueError(f"Sponsor index {idx} out of range.")
             sp = sponsors[idx]
-            for fk in ("fixedMonthlyContribution", "bonusPayout", "bonusPositionRequirement", "reputation", "slot"):
-                if fk in payload:
-                    sp[fk] = max(0, int(payload[fk]))
-            if "accepted" in payload:
-                sp["accepted"] = bool(payload["accepted"])
-            if "endYear" in payload:
-                sp.setdefault("dealLength", {"hour": 0, "day": 15, "month": 6, "year": int(payload["endYear"])})["year"] = int(payload["endYear"])
+
+            was_accepted = bool(sp.get("accepted", False))
+            old_slot = int(sp.get("slot", 0) or 0)
+            new_accepted = bool(payload["accepted"]) if "accepted" in payload else was_accepted
+            req_slot = int(payload["slot"]) if ("slot" in payload and payload["slot"] is not None) else old_slot
+            replace_slot = bool(payload.get("replaceSlot", False))
+
+            cur_used = {
+                int(s.get("slot", 0) or 0): i
+                for i, s in enumerate(sponsors)
+                if i != idx and s.get("accepted") and int(s.get("slot", 0) or 0) in (1, 2, 3)
+            }
+            swap_other: dict[str, Any] | None = None
+            pop_other: dict[str, Any] | None = None
+            if new_accepted:
+                if req_slot in (1, 2, 3):
+                    if req_slot in cur_used:
+                        other_sp = sponsors[cur_used[req_slot]]
+                        if was_accepted and old_slot in (1, 2, 3):
+                            swap_other = other_sp
+                            new_slot = req_slot
+                        elif replace_slot:
+                            pop_other = other_sp
+                            new_slot = req_slot
+                        else:
+                            raise ValueError(f"Sponsor slot {req_slot} is already occupied.")
+                    else:
+                        new_slot = req_slot
+                else:
+                    if was_accepted and old_slot in (1, 2, 3) and old_slot not in cur_used:
+                        new_slot = old_slot
+                    else:
+                        free_slot = next((s for s in (1, 2, 3) if s not in cur_used), None)
+                        if free_slot is None:
+                            raise ValueError("All 3 active sponsor slots (1-3) are occupied.")
+                        new_slot = free_slot
+            else:
+                waiting_cnt = sum(1 for i, s in enumerate(sponsors) if i != idx and not s.get("accepted"))
+                if waiting_cnt >= 3:
+                    raise ValueError(
+                        "Team already has 3 waiting sponsor offers (game UI limit). Accept or remove one first."
+                    )
+                new_slot = 0
+
+            pref_tid_in = int(payload["bonusTournamentId"] or 0) if "bonusTournamentId" in payload else None
+            if pref_tid_in is not None:
+                _validate_explicit_tid(pref_tid_in)
+
+            self.create_snapshot(f"Before Sponsor {mode}: {t.get('name', team_id)}")
+            if swap_other is not None:
+                swap_other["slot"] = old_slot
+            if pop_other is not None:
+                sponsors.remove(pop_other)
+
+            if "fixedMonthlyContribution" in payload and payload["fixedMonthlyContribution"] is not None:
+                sp["fixedMonthlyContribution"] = max(0, min(_INT32_MAX, int(payload["fixedMonthlyContribution"])))
+            if "bonusPayout" in payload and payload["bonusPayout"] is not None:
+                sp["bonusPayout"] = max(0, min(_INT32_MAX, int(payload["bonusPayout"])))
+            if "reputation" in payload and payload["reputation"] is not None:
+                sp["reputation"] = int(_clamp(int(payload["reputation"]), 1, 10))
+            sp["accepted"] = new_accepted
+            sp["slot"] = new_slot
+
+            cur_btid = int(sp.get("bonusTournamentId", 0) or 0)
+            req_pos = max(
+                1,
+                int(
+                    payload["bonusPositionRequirement"]
+                    if ("bonusPositionRequirement" in payload and payload["bonusPositionRequirement"] is not None)
+                    else (sp.get("bonusPositionRequirement", 4) or 4)
+                ),
+            )
+            cur_info = t_index.get(cur_btid)
+            cur_btid_valid = bool(cur_info and cur_info["stageCount"] >= 1 and cur_info["maxStageParticipants"] >= 1)
+
+            if pref_tid_in is not None or not cur_btid_valid:
+                excl_tids = {int(s.get("bonusTournamentId", 0) or 0) for s in sponsors if s is not sp}
+                chosen, clamped_pos, suggested_dl = self._pick_valid_bonus_tournament(
+                    preferred_tid=pref_tid_in or 0,
+                    template_id=int(sp.get("potentialBonusTournamentTemplate", 0) or 0),
+                    sponsor_rep=int(sp.get("reputation", 5) or 5),
+                    pos_req=req_pos,
+                    exclude_tids=excl_tids,
+                    t_index=t_index,
+                )
+                sp["bonusTournamentId"] = chosen["id"]
+                sp["potentialBonusTournamentTemplate"] = chosen["template"]
+                sp["bonusPositionRequirement"] = clamped_pos
+            else:
+                assert cur_info is not None
+                sp["bonusPositionRequirement"] = max(1, min(req_pos, int(cur_info["maxStageParticipants"])))
+                end_base = cur_info["endDatetime"] if self._is_valid_datetime(cur_info.get("endDatetime")) else cur_dt
+                suggested_dl = self._add_months_to_dt(end_base, 1)
+                suggested_dl["day"] = 15
+                suggested_dl["hour"] = 13
+
+            dl_in = copy.deepcopy(sp.get("dealLength")) if isinstance(sp.get("dealLength"), dict) else {}
+            if "endYear" in payload and payload["endYear"] is not None:
+                dl_in["year"] = max(2020, min(2150, int(payload["endYear"])))
+            if "endMonth" in payload and payload["endMonth"] is not None:
+                dl_in["month"] = max(1, min(12, int(payload["endMonth"])))
+            sp["dealLength"] = self._sanitize_datetime(dl_in, suggested_dl)
+
+            if not sp.get("accepted") or not self._is_valid_datetime(sp.get("expiry")):
+                sp["expiry"] = self._sanitize_datetime(sp.get("expiry"), self._add_days_to_dt(cur_dt, 14))
         else:
             raise ValueError(f"Unknown sponsor mode: {mode}")
 
@@ -1354,6 +1583,8 @@ class StudioSession(SaveSession):
                 "stickerMoneyHigh": int(t_raw.get("stickerMoneyHigh", 0) or 0),
                 "stickerMoneyGranted": int(t_raw.get("stickerMoneyGranted", 0) or 0),
                 "playersAwarded": [int(x or 0) for x in (t_raw.get("playersAwarded") or []) if int(x or 0) > 0],
+                "mvpId": int(t_raw.get("mvpId", 0) or 0),
+                "evpIds": [int(x or 0) for x in (t_raw.get("evpIds") or []) if int(x or 0) > 0],
             },
             "stages": stages_out,
         }
@@ -1506,6 +1737,8 @@ class StudioSession(SaveSession):
             if not _skip_snapshot:
                 self.create_snapshot(f"Before Fair Award Patch: {t_raw.get('name', tournament_id)}")
             t_raw["playersAwarded"] = list(new_ids)
+            t_raw["mvpId"] = int(new_ids[0]) if (slots["mvp"] > 0 and new_ids) else 0
+            t_raw["evpIds"] = [int(x) for x in new_ids[slots["mvp"] : slots["mvp"] + slots["evp"]]]
 
             # Remove ONLY MVP (type 0) & EVP (type 2) matching this exact event; preserve Event Win (1) & Top 20 (3)
             for p_obj in self.players_by_id.values():
@@ -1557,7 +1790,11 @@ class StudioSession(SaveSession):
         min_rep = max(1, min(20, int(min_reputation or 13)))
         targets = [
             t for t in self.data.get("tournaments", {}).get("tournaments", [])
-            if int(t.get("reputation", 0) or 0) >= min_rep and any(int(x or 0) > 0 for x in (t.get("playersAwarded") or []))
+            if int(t.get("reputation", 0) or 0) >= min_rep and (
+                any(int(x or 0) > 0 for x in (t.get("playersAwarded") or []))
+                or int(t.get("mvpId", 0) or 0) > 0
+                or any(int(x or 0) > 0 for x in (t.get("evpIds") or []))
+            )
         ]
         if not dry_run and targets:
             self.create_snapshot(f"Before Batch Fair Award Patch (Rep >= {min_rep})")

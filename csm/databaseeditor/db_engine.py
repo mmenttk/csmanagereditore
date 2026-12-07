@@ -563,6 +563,7 @@ class DatabaseWorkspace:
 
         manifest = dict(self.db.get("workshop_manifest") or {})
         manifest["databaseName"] = dest.name
+        manifest["category"] = 0
 
         _write_json(dest / "teams.json", {"teams": self.db["teams"]})
         _write_json(dest / "players.json", {"players": self.db["players"]})
@@ -614,13 +615,26 @@ class DatabaseWorkspace:
                 raise ValueError("Invalid GameBalance pack name.")
             pack_dir = dest.parent.parent / clean
             pack_dir.mkdir(parents=True, exist_ok=True)
-            _write_json(pack_dir / "workshop_manifest.json", {"databaseName": clean})
+            _write_json(pack_dir / "workshop_manifest.json", {"databaseName": clean, "category": 1})
             dest = pack_dir / "gameBalance.json"
-        elif dest.exists():
-            stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-            bkp = Path(__file__).resolve().parent / "backups" / "balances"
-            bkp.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(dest, bkp / f"{dest.parent.name}_{stamp}_gameBalance.json")
+        else:
+            if dest.exists():
+                stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+                bkp = Path(__file__).resolve().parent / "backups" / "balances"
+                bkp.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, bkp / f"{dest.parent.name}_{stamp}_gameBalance.json")
+            manifest_path = dest.parent / "workshop_manifest.json"
+            if manifest_path.exists():
+                try:
+                    m_cur = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except Exception:
+                    m_cur = {}
+                if not isinstance(m_cur, dict):
+                    m_cur = {}
+                if "category" not in m_cur:
+                    m_cur.setdefault("databaseName", dest.parent.name)
+                    m_cur["category"] = 1
+                    _write_json(manifest_path, m_cur)
 
         _write_json(dest, self.balance_data)
         self.balance_path = str(dest)
@@ -649,16 +663,32 @@ class DatabaseWorkspace:
             if not clean:
                 raise ValueError("Invalid Weapons pack name.")
             pack_dir = dest.parent.parent / clean
-            if (dest.parent / "CustomWeaponSkins").exists() and not (pack_dir / "CustomWeaponSkins").exists():
-                shutil.copytree(dest.parent / "CustomWeaponSkins", pack_dir / "CustomWeaponSkins")
+            for w_asset_dir in ["CustomWeaponSkins", "CustomWeaponIcons", "CustomIcons", "CustomSounds"]:
+                s_w = dest.parent / w_asset_dir
+                d_w = pack_dir / w_asset_dir
+                if s_w.exists() and not d_w.exists():
+                    shutil.copytree(s_w, d_w)
             pack_dir.mkdir(parents=True, exist_ok=True)
-            _write_json(pack_dir / "workshop_manifest.json", {"databaseName": clean})
+            _write_json(pack_dir / "workshop_manifest.json", {"databaseName": clean, "category": 2})
             dest = pack_dir / "weapons.json"
-        elif dest.exists():
-            stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-            bkp = Path(__file__).resolve().parent / "backups" / "weapons"
-            bkp.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(dest, bkp / f"{dest.parent.name}_{stamp}_weapons.json")
+        else:
+            if dest.exists():
+                stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+                bkp = Path(__file__).resolve().parent / "backups" / "weapons"
+                bkp.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, bkp / f"{dest.parent.name}_{stamp}_weapons.json")
+            manifest_path = dest.parent / "workshop_manifest.json"
+            if manifest_path.exists():
+                try:
+                    m_cur = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except Exception:
+                    m_cur = {}
+                if not isinstance(m_cur, dict):
+                    m_cur = {}
+                if "category" not in m_cur:
+                    m_cur.setdefault("databaseName", dest.parent.name)
+                    m_cur["category"] = 2
+                    _write_json(manifest_path, m_cur)
 
         _write_json(dest, self.weapons_data)
         self.weapons_path = str(dest)
@@ -1128,7 +1158,7 @@ class DatabaseWorkspace:
                     pl[k] = 0 if (raw_sp <= 0 and not pl.get("useStartingPotential")) else max(50, min(275, raw_sp))
                 else:
                     pl[k] = _safe_int(patch[k], _safe_int(pl.get(k)))
-        for bkey in ["academyPlayer", "temporaryStandIn", "dontReplaceOnRetire", "setForRetirement"]:
+        for bkey in ["academyPlayer", "temporaryStandIn", "dontReplaceOnRetire", "setForRetirement", "isRetired"]:
             if bkey in patch:
                 pl[bkey] = bool(patch[bkey])
         if "skills" in patch and isinstance(patch["skills"], dict):
@@ -1357,6 +1387,7 @@ class DatabaseWorkspace:
             "preferredMentality": _safe_int(payload.get("preferredMentality"), 1),
             "languagesSpoken": [{"languageId": lang_id, "languageSkill": 20, "limit": 20, "progress": 0.0}],
             "setForRetirement": False,
+            "isRetired": False,
             "monthsBenchedOrWithoutContract": 0,
             "monthsSinceNewContract": 6,
             "reputationProgress": 0.0,
@@ -1458,8 +1489,9 @@ class DatabaseWorkspace:
                 elif k == "retirementConsiderationAge":
                     val = max(35, min(80, val))
                 st[k] = val
-        if "setForRetirement" in patch:
-            st["setForRetirement"] = bool(patch["setForRetirement"])
+        for bkey in ["setForRetirement", "isRetired"]:
+            if bkey in patch:
+                st[bkey] = bool(patch[bkey])
         if "skills" in patch and isinstance(patch["skills"], dict):
             sk = st.setdefault("skills", {})
             for k in STAFF_SKILL_KEYS:
@@ -1568,7 +1600,7 @@ class DatabaseWorkspace:
             },
             "preferredMentality": _safe_int(payload.get("preferredMentality"), 1),
             "languagesSpoken": [{"languageId": _safe_int(payload.get("languageId"), 13), "languageSkill": 20, "limit": 20, "progress": 0.0}],
-            "setForRetirement": False, "monthsBenchedOrWithoutContract": 0, "monthsSinceNewContract": 6, "reputationProgress": 0.0,
+            "setForRetirement": False, "isRetired": False, "monthsBenchedOrWithoutContract": 0, "monthsSinceNewContract": 6, "reputationProgress": 0.0,
             "potential": {"m_Keys": list(range(1, 8)), "m_Values": [max(1, min(20, int(round(base)) + 1))] * 7},
             "playerAwards": [], "skills": skills,
             "careerInterests": [{"roleType": r, "roleInterest": 18 if r == role_id else 6} for r in range(6)],
@@ -1700,6 +1732,8 @@ class DatabaseWorkspace:
                 "startMonthRange": max(1, min(6, _safe_int(payload.get("startMonthRange"), 1))),
                 "dynamicLocation": _safe_int(payload.get("dynamicLocation"), 2),
                 "playersAwarded": [],
+                "mvpId": 0,
+                "evpIds": [],
                 "bestOfFiveGrandFinals": bool(payload.get("bestOfFiveGrandFinals", True)),
                 "stickerMoneyGranted": 0,
                 "stickerMoneyHigh": _safe_int(payload.get("stickerMoneyHigh"), 0),
@@ -1781,6 +1815,9 @@ class DatabaseWorkspace:
         t_copy["id"] = 0
         t_copy["template"] = new_tpl
         t_copy["name"] = f"{src.get('name', 'Tournament')} (Copy)"
+        t_copy["playersAwarded"] = []
+        t_copy["mvpId"] = 0
+        t_copy["evpIds"] = []
         if _safe_int(t_copy.get("reputation")) < 19:
             t_copy["stickerMoneyLow"] = 0
             t_copy["stickerMoneyHigh"] = 0
@@ -2308,8 +2345,12 @@ class DatabaseWorkspace:
 
     def list_logos(self, kind: str) -> list[dict[str, Any]]:
         pack_dir, global_dir = self._logo_folders(kind)
+        search_dirs: list[tuple[str, Path | None]] = [("pack", pack_dir)]
+        if kind == "weapon_icon" and self.weapons_path:
+            search_dirs.append(("pack", Path(self.weapons_path).parent / "CustomIcons"))
+        search_dirs.append(("global", global_dir))
         found: dict[str, dict[str, Any]] = {}
-        for source_lbl, d in [("pack", pack_dir), ("global", global_dir)]:
+        for source_lbl, d in search_dirs:
             if not d or not d.exists():
                 continue
             for f in d.iterdir():
@@ -2326,9 +2367,13 @@ class DatabaseWorkspace:
 
     def resolve_logo_path(self, kind: str, name_or_file: str) -> Path | None:
         pack_dir, global_dir = self._logo_folders(kind)
+        search_dirs: list[Path | None] = [pack_dir]
+        if kind == "weapon_icon" and self.weapons_path:
+            search_dirs.append(Path(self.weapons_path).parent / "CustomIcons")
+        search_dirs.append(global_dir)
         clean = Path(name_or_file).name
         stem_low = Path(clean).stem.lower()
-        for d in [pack_dir, global_dir]:
+        for d in search_dirs:
             if not d or not d.exists():
                 continue
             exact = d / clean

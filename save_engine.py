@@ -29,6 +29,23 @@ from gamedata import (
 EDITOR_DIR = Path(__file__).resolve().parent
 BACKUPS_DIR = EDITOR_DIR / "backups"
 
+_INT32_MIN = -2_000_000_000
+_INT32_MAX = 2_000_000_000
+_DAYS_IN_MONTH = {
+    1: 31,
+    2: 28,
+    3: 31,
+    4: 30,
+    5: 31,
+    6: 30,
+    7: 31,
+    8: 31,
+    9: 30,
+    10: 31,
+    11: 30,
+    12: 31,
+}
+
 
 def discover_save_dirs() -> list[tuple[str, Path]]:
     """Return candidate CS Manager SavedGames folders across Windows, macOS, and Linux/Proton."""
@@ -285,6 +302,447 @@ class SaveSession:
                 for m in self.data.get("maps", {}).get("maps", [])
             ],
         }
+
+    # ------------------------------------------------------------------
+    # Sponsor, Datetime & Finance Safety Helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _dt_tuple(dt_obj: Any) -> tuple[int, int, int, int]:
+        if not isinstance(dt_obj, dict):
+            return (0, 0, 0, 0)
+        try:
+            return (
+                int(dt_obj.get("year", 0) or 0),
+                int(dt_obj.get("month", 0) or 0),
+                int(dt_obj.get("day", 0) or 0),
+                int(dt_obj.get("hour", 0) or 0),
+            )
+        except (TypeError, ValueError):
+            return (0, 0, 0, 0)
+
+    @staticmethod
+    def _is_valid_datetime(dt_obj: Any) -> bool:
+        if not isinstance(dt_obj, dict):
+            return False
+        try:
+            y = int(dt_obj.get("year", 0) or 0)
+            m = int(dt_obj.get("month", 0) or 0)
+            d = int(dt_obj.get("day", 0) or 0)
+            h = int(dt_obj.get("hour", 0) or 0)
+        except (TypeError, ValueError):
+            return False
+        if y < 2000 or y > 2200:
+            return False
+        if m not in _DAYS_IN_MONTH:
+            return False
+        if d < 1 or d > _DAYS_IN_MONTH[m]:
+            return False
+        return 0 <= h <= 23
+
+    def _sanitize_datetime(self, dt_obj: Any, fallback_dt: dict[str, Any] | None = None) -> dict[str, int]:
+        fb = fallback_dt if isinstance(fallback_dt, dict) else (self.data.get("datetime", {}) if self.data else {})
+        try:
+            fb_y = int(fb.get("year", 2026) or 2026)
+        except (TypeError, ValueError):
+            fb_y = 2026
+        if fb_y < 2000 or fb_y > 2200:
+            fb_y = 2026
+        try:
+            fb_m = int(fb.get("month", 6) or 6)
+        except (TypeError, ValueError):
+            fb_m = 6
+        if fb_m not in _DAYS_IN_MONTH:
+            fb_m = 6
+        try:
+            fb_d = int(fb.get("day", 15) or 15)
+        except (TypeError, ValueError):
+            fb_d = 15
+        fb_d = max(1, min(fb_d, _DAYS_IN_MONTH[fb_m]))
+        try:
+            fb_h = int(_clamp(int(fb.get("hour", 13) if fb.get("hour") is not None else 13), 0, 23))
+        except (TypeError, ValueError):
+            fb_h = 13
+
+        src = dt_obj if isinstance(dt_obj, dict) else {}
+        try:
+            y = int(src.get("year", 0) or 0)
+        except (TypeError, ValueError):
+            y = 0
+        if y < 2000 or y > 2200:
+            y = fb_y
+        try:
+            m = int(src.get("month", 0) or 0)
+        except (TypeError, ValueError):
+            m = 0
+        if m not in _DAYS_IN_MONTH:
+            m = fb_m
+        try:
+            d = int(src.get("day", 0) or 0)
+        except (TypeError, ValueError):
+            d = 0
+        if d < 1:
+            d = min(fb_d, _DAYS_IN_MONTH[m])
+        else:
+            d = min(d, _DAYS_IN_MONTH[m])
+        try:
+            h_raw = src.get("hour")
+            h = int(_clamp(int(h_raw), 0, 23)) if h_raw is not None else fb_h
+        except (TypeError, ValueError):
+            h = fb_h
+        return {"hour": h, "day": d, "month": m, "year": y}
+
+    def _add_days_to_dt(self, dt_obj: dict[str, Any], days: int) -> dict[str, int]:
+        base = self._sanitize_datetime(dt_obj, {"hour": 0, "day": 15, "month": 1, "year": 2026})
+        y, m, d, h = base["year"], base["month"], base["day"], base["hour"]
+        d += int(days)
+        while d > _DAYS_IN_MONTH[m]:
+            d -= _DAYS_IN_MONTH[m]
+            m += 1
+            if m > 12:
+                m = 1
+                y += 1
+        while d < 1:
+            m -= 1
+            if m < 1:
+                m = 12
+                y -= 1
+            d += _DAYS_IN_MONTH[m]
+        return {"hour": h, "day": d, "month": m, "year": y}
+
+    def _add_months_to_dt(self, dt_obj: dict[str, Any], months: int) -> dict[str, int]:
+        base = self._sanitize_datetime(dt_obj, {"hour": 13, "day": 15, "month": 1, "year": 2026})
+        total_m = (base["year"] * 12 + (base["month"] - 1)) + int(months)
+        y, m0 = divmod(total_m, 12)
+        m = m0 + 1
+        d = min(base["day"], _DAYS_IN_MONTH[m])
+        return {"hour": base["hour"], "day": d, "month": m, "year": y}
+
+    def _build_tournament_sponsor_index(self) -> dict[int, dict[str, Any]]:
+        if not self.data:
+            return {}
+        stages_by_tid: dict[int, list[dict[str, Any]]] = {}
+        for st in self.data.get("tournamentStages", {}).get("tournamentStages", []) or []:
+            pid = int(st.get("parentId", 0) or 0)
+            if pid > 0:
+                stages_by_tid.setdefault(pid, []).append(st)
+
+        out: dict[int, dict[str, Any]] = {}
+        for tr in self.data.get("tournaments", {}).get("tournaments", []) or []:
+            tid = int(tr.get("id", 0) or 0)
+            if tid <= 0:
+                continue
+            sts = stages_by_tid.get(tid, [])
+            by_snum: dict[int, int] = {}
+            for st in sts:
+                snum = int(st.get("stage", 1) or 1)
+                by_snum[snum] = by_snum.get(snum, 0) + int(st.get("numberOfParticipants", 0) or 0)
+            max_stage_parts = max(by_snum.values()) if by_snum else 0
+            starts = [
+                st["startDatetime"]
+                for st in sts
+                if self._is_valid_datetime(st.get("startDatetime"))
+            ]
+            ends = [
+                st["endDatetime"]
+                for st in sts
+                if self._is_valid_datetime(st.get("endDatetime"))
+            ]
+            start_dt = min(starts, key=self._dt_tuple) if starts else None
+            end_dt = max(ends, key=self._dt_tuple) if ends else start_dt
+            out[tid] = {
+                "id": tid,
+                "name": str(tr.get("name", f"Tournament #{tid}") or f"Tournament #{tid}"),
+                "template": int(tr.get("template", 0) or 0),
+                "reputation": int(tr.get("reputation", 1) or 1),
+                "outdated": bool(tr.get("outdated", False)),
+                "stageCount": len(sts),
+                "maxStageParticipants": max_stage_parts,
+                "startDatetime": start_dt,
+                "endDatetime": end_dt,
+            }
+        return out
+
+    def _list_bonus_tournaments(self, t_index: dict[int, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+        idx = t_index if t_index is not None else self._build_tournament_sponsor_index()
+        rows: list[dict[str, Any]] = []
+        for info in idx.values():
+            if info["stageCount"] >= 1 and info["maxStageParticipants"] >= 1:
+                sd = self._dt_tuple(info["startDatetime"])
+                rows.append({
+                    "id": info["id"],
+                    "name": info["name"],
+                    "template": info["template"],
+                    "reputation": info["reputation"],
+                    "outdated": info["outdated"],
+                    "maxStageParticipants": info["maxStageParticipants"],
+                    "startDate": copy.deepcopy(info["startDatetime"]),
+                    "endDate": copy.deepcopy(info["endDatetime"]),
+                    "_sort": (info["outdated"], -info["reputation"], sd[0], sd[1], info["name"].lower()),
+                })
+        rows.sort(key=lambda r: r["_sort"])
+        for r in rows:
+            r.pop("_sort", None)
+        return rows
+
+    def _pick_valid_bonus_tournament(
+        self,
+        preferred_tid: int = 0,
+        template_id: int = 0,
+        sponsor_rep: int = 5,
+        pos_req: int = 4,
+        exclude_tids: set[int] | None = None,
+        t_index: dict[int, dict[str, Any]] | None = None,
+    ) -> tuple[dict[str, Any], int, dict[str, int]]:
+        idx = t_index if t_index is not None else self._build_tournament_sponsor_index()
+        pool = [info for info in idx.values() if info["stageCount"] >= 1 and info["maxStageParticipants"] >= 1]
+        if not pool:
+            raise ValueError("No valid tournaments with stages exist in this save.")
+
+        cur_dt = self._sanitize_datetime(
+            self.data.get("datetime") if self.data else None,
+            {"hour": 0, "day": 15, "month": 1, "year": 2026},
+        )
+        cur_tup = self._dt_tuple(cur_dt)
+        req_pos = max(1, int(pos_req or 1))
+        excl = exclude_tids or set()
+        pref_id = int(preferred_tid or 0)
+        tpl_id = int(template_id or 0)
+        s_rep = int(sponsor_rep or 5)
+
+        if pref_id > 0 and pref_id in idx and idx[pref_id]["stageCount"] >= 1 and idx[pref_id]["maxStageParticipants"] >= 1:
+            chosen = idx[pref_id]
+        else:
+            def _score(info: dict[str, Any]) -> tuple[Any, ...]:
+                st_tup = self._dt_tuple(info["startDatetime"])
+                return (
+                    1 if info["outdated"] else 0,
+                    0 if info["maxStageParticipants"] >= req_pos else 1,
+                    1 if info["id"] in excl else 0,
+                    0 if (tpl_id > 0 and info["template"] == tpl_id) else 1,
+                    0 if info["reputation"] in (s_rep * 2, s_rep * 2 + 1) else 1,
+                    abs(info["reputation"] - s_rep * 2),
+                    0 if st_tup >= cur_tup else 1,
+                    st_tup,
+                )
+
+            chosen = min(pool, key=_score)
+
+        clamped_pos_req = max(1, min(req_pos, int(chosen["maxStageParticipants"])))
+        end_base = chosen["endDatetime"] if self._is_valid_datetime(chosen.get("endDatetime")) else cur_dt
+        suggested_deal_end_dt = self._add_months_to_dt(end_base, 1)
+        suggested_deal_end_dt["day"] = 15
+        suggested_deal_end_dt["hour"] = 13
+        if self._dt_tuple(suggested_deal_end_dt) <= cur_tup:
+            suggested_deal_end_dt = self._add_months_to_dt(cur_dt, 6)
+            suggested_deal_end_dt["day"] = 15
+            suggested_deal_end_dt["hour"] = 13
+        return chosen, clamped_pos_req, suggested_deal_end_dt
+
+    @staticmethod
+    def _sanitize_team_finances(fin: dict[str, Any], check_only: bool = False) -> list[str]:
+        problems: list[str] = []
+
+        def _check_int(key: str, lo: int, hi: int, default: int = 0) -> None:
+            raw = fin.get(key)
+            if raw is None:
+                if not check_only:
+                    fin[key] = default
+                return
+            try:
+                val_f = float(raw)
+                if not math.isfinite(val_f):
+                    raise ValueError("non-finite")
+                val_i = int(round(val_f))
+            except (TypeError, ValueError):
+                problems.append(f"teamFinances.{key}={raw!r} is not a finite integer")
+                if not check_only:
+                    fin[key] = default
+                return
+            if val_i < lo or val_i > hi or isinstance(raw, float) or isinstance(raw, str):
+                if val_i < lo or val_i > hi:
+                    problems.append(f"teamFinances.{key}={val_i} outside [{lo}, {hi}]")
+                if not check_only:
+                    fin[key] = max(lo, min(hi, val_i))
+
+        def _check_float(key: str, lo: float, hi: float, default: float) -> None:
+            raw = fin.get(key)
+            if raw is None:
+                if not check_only:
+                    fin[key] = default
+                return
+            try:
+                val = float(raw)
+                if not math.isfinite(val):
+                    raise ValueError("non-finite")
+            except (TypeError, ValueError):
+                problems.append(f"teamFinances.{key}={raw!r} is not a finite number")
+                if not check_only:
+                    fin[key] = default
+                return
+            if val < lo or val > hi:
+                problems.append(f"teamFinances.{key}={val} outside [{lo}, {hi}]")
+            if not check_only:
+                fin[key] = float(_clamp(val, lo, hi))
+
+        _check_int("currentBalance", _INT32_MIN, _INT32_MAX, 0)
+        for k in (
+            "travelCosts",
+            "participationFees",
+            "prizeMoney",
+            "sponsorBonus",
+            "buyoutAndSignOnExpenses",
+            "facilitiesUpgradeExpenses",
+            "buyoutIncome",
+        ):
+            _check_int(k, 0, _INT32_MAX, 0)
+        _check_float("ownerContribution", 1.0, 20.0, 1.0)
+        _check_float("merchandiseContribution", 1.0, 20.0, 1.0)
+        _check_float("ownerContributionMultipler", 0.0, 10.0, 1.0)
+        return problems
+
+    def _audit_and_fix_team_sponsors(
+        self,
+        team: dict[str, Any],
+        is_user_team: bool,
+        t_index: dict[int, dict[str, Any]],
+        fix: bool = False,
+    ) -> list[str]:
+        sponsors = team.get("sponsors")
+        if not isinstance(sponsors, list):
+            if sponsors is None:
+                return []
+            if fix:
+                team["sponsors"] = []
+            return ["sponsors field is not a list"]
+        if not sponsors:
+            return []
+
+        problems: list[str] = []
+        cat = (self.data.get("sponsors", {}).get("sponsors", []) or []) if self.data else []
+        default_logo = next((str(s.get("logo", "")) for s in cat if s.get("logo")), "axe")
+        cat_logo_by_id = {int(s.get("id", 0) or 0): str(s.get("logo", "")) for s in cat if s.get("logo")}
+        cur_dt = self._sanitize_datetime(
+            self.data.get("datetime") if self.data else None,
+            {"hour": 0, "day": 15, "month": 1, "year": 2026},
+        )
+        cur_y = cur_dt["year"]
+
+        accepted_user_indices: list[int] = []
+        seen_user_slots: set[int] = set()
+        used_tids = {int(sp.get("bonusTournamentId", 0) or 0) for sp in sponsors if isinstance(sp, dict)}
+
+        for idx, sp in enumerate(sponsors):
+            if not isinstance(sp, dict):
+                problems.append(f"sponsor[{idx}] is not an object")
+                continue
+            sp_name = str(sp.get("name", f"#{sp.get('id', idx)}"))
+            sp_rep = int(sp.get("reputation", 0) or 0)
+            if not 1 <= sp_rep <= 10:
+                problems.append(f"sponsor[{idx}] ({sp_name}) reputation={sp_rep} outside [1, 10]")
+                if fix:
+                    sp["reputation"] = int(_clamp(sp_rep or 1, 1, 10))
+            for mk in ("fixedMonthlyContribution", "bonusPayout"):
+                mv = int(sp.get(mk, 0) or 0)
+                if mv < 0 or mv > _INT32_MAX:
+                    problems.append(f"sponsor[{idx}] ({sp_name}) {mk}={mv} outside [0, {_INT32_MAX}]")
+                    if fix:
+                        sp[mk] = max(0, min(_INT32_MAX, mv))
+            if not str(sp.get("logo", "") or "").strip():
+                problems.append(f"sponsor[{idx}] ({sp_name}) has empty logo")
+                if fix:
+                    sp["logo"] = cat_logo_by_id.get(int(sp.get("id", 0) or 0)) or default_logo
+
+            btid = int(sp.get("bonusTournamentId", 0) or 0)
+            pos_req = int(sp.get("bonusPositionRequirement", 0) or 0)
+            t_info = t_index.get(btid)
+            tourney_bad = (not t_info) or t_info["stageCount"] < 1 or t_info["maxStageParticipants"] < 1
+            pos_bad = (pos_req < 1) or (t_info is not None and t_info["maxStageParticipants"] >= 1 and pos_req > t_info["maxStageParticipants"])
+            dl_bad = not self._is_valid_datetime(sp.get("dealLength"))
+            exp_bad = (not bool(sp.get("accepted", False))) and (not self._is_valid_datetime(sp.get("expiry")))
+
+            if tourney_bad:
+                problems.append(f"sponsor[{idx}] ({sp_name}) has invalid bonusTournamentId={btid} (causes NullReferenceException)")
+            elif pos_bad:
+                problems.append(
+                    f"sponsor[{idx}] ({sp_name}) bonusPositionRequirement={pos_req} outside [1, {t_info['maxStageParticipants']}]"
+                )
+            if dl_bad:
+                problems.append(f"sponsor[{idx}] ({sp_name}) has invalid dealLength={sp.get('dealLength')}")
+            if exp_bad:
+                problems.append(f"sponsor[{idx}] ({sp_name}) waiting offer has invalid expiry={sp.get('expiry')}")
+
+            if is_user_team:
+                slot = int(sp.get("slot", 0) or 0)
+                if sp.get("accepted", False):
+                    accepted_user_indices.append(idx)
+                    if slot not in (1, 2, 3):
+                        problems.append(f"sponsor[{idx}] ({sp_name}) active slot={slot} must be 1..3")
+                    elif slot in seen_user_slots:
+                        problems.append(f"sponsor[{idx}] ({sp_name}) duplicates active slot={slot}")
+                    else:
+                        seen_user_slots.add(slot)
+                elif slot != 0:
+                    problems.append(f"sponsor[{idx}] ({sp_name}) waiting offer has non-zero slot={slot}")
+
+            if fix and (tourney_bad or pos_bad or dl_bad or exp_bad):
+                pref_tid = 0 if tourney_bad else btid
+                chosen, clamped_pos, suggested_dl = self._pick_valid_bonus_tournament(
+                    preferred_tid=pref_tid,
+                    template_id=int(sp.get("potentialBonusTournamentTemplate", 0) or 0),
+                    sponsor_rep=int(sp.get("reputation", 5) or 5),
+                    pos_req=max(1, pos_req),
+                    exclude_tids=used_tids - {btid},
+                    t_index=t_index,
+                )
+                if tourney_bad:
+                    sp["bonusTournamentId"] = chosen["id"]
+                    sp["potentialBonusTournamentTemplate"] = chosen["template"]
+                    used_tids.add(chosen["id"])
+                sp["bonusPositionRequirement"] = clamped_pos
+                if dl_bad:
+                    old_dl = sp.get("dealLength") if isinstance(sp.get("dealLength"), dict) else {}
+                    dl_fb = dict(suggested_dl)
+                    try:
+                        if int(old_dl.get("year", 0) or 0) >= cur_y:
+                            dl_fb["year"] = int(old_dl["year"])
+                    except (TypeError, ValueError):
+                        pass
+                    sp["dealLength"] = self._sanitize_datetime(old_dl, dl_fb)
+                if exp_bad or (is_user_team and not self._is_valid_datetime(sp.get("expiry"))):
+                    sp["expiry"] = self._add_days_to_dt(cur_dt, 14)
+
+        if is_user_team and len(accepted_user_indices) > 3:
+            problems.append(f"user team has {len(accepted_user_indices)} accepted sponsors (max 3 slots)")
+
+        if fix and is_user_team:
+            # Keep at most 3 accepted sponsors (highest monthly pay if overflowing) cleanly mapped to slots 1..3
+            if len(accepted_user_indices) > 3:
+                accepted_sorted = sorted(
+                    accepted_user_indices,
+                    key=lambda i: (-int(sponsors[i].get("fixedMonthlyContribution", 0) or 0), int(sponsors[i].get("slot", 99) or 99), i),
+                )
+                keep_set = set(accepted_sorted[:3])
+                sponsors[:] = [sp for i, sp in enumerate(sponsors) if (not sp.get("accepted", False)) or (i in keep_set)]
+            # Reconcile slots 1..3 cleanly without disturbing valid unique slots
+            used_slots: set[int] = set()
+            needs_slot: list[dict[str, Any]] = []
+            for sp in sponsors:
+                if not isinstance(sp, dict):
+                    continue
+                if sp.get("accepted", False):
+                    sl = int(sp.get("slot", 0) or 0)
+                    if sl in (1, 2, 3) and sl not in used_slots:
+                        used_slots.add(sl)
+                    else:
+                        needs_slot.append(sp)
+                else:
+                    sp["slot"] = 0
+            free_slots = [s for s in (1, 2, 3) if s not in used_slots]
+            for sp, sl in zip(needs_slot, free_slots):
+                sp["slot"] = sl
+
+        return problems
 
     # ------------------------------------------------------------------
     # Team Roster & AI Tactics Helpers (faithful to Assembly-CSharp.dll)
@@ -911,7 +1369,10 @@ class SaveSession:
                 self.data["playerContracts"]["playerContracts"] = list(kept.values())
                 self.rebuild_indices()
 
-        # Check every team's tactics vs active roster
+        t_index = self._build_tournament_sponsor_index()
+        user_tid = int((self.data.get("profile") or {}).get("team", 0) or 0)
+
+        # Check every team's tactics vs active roster, plus sponsors and finances
         for team in self.data["teams"]["teams"]:
             tid = team["id"]
             contracts = self.get_team_player_contracts(tid)
@@ -959,6 +1420,28 @@ class SaveSession:
                     if active_ids or len(benched_ids) > 0:
                         self.recalculate_ai_tactics(tid)
                         fixed_teams.add(tid)
+
+            sp_probs = self._audit_and_fix_team_sponsors(
+                team,
+                is_user_team=(tid == user_tid),
+                t_index=t_index,
+                fix=fix,
+            )
+            if sp_probs:
+                issues.append({"type": "team_sponsors_invalid", "teamId": tid, "teamName": team["name"], "details": sp_probs})
+                if fix:
+                    fixed_teams.add(tid)
+                    self.dirty = True
+
+            fin_probs = self._sanitize_team_finances(
+                team.setdefault("teamFinances", {}),
+                check_only=(not fix),
+            )
+            if fin_probs:
+                issues.append({"type": "team_finances_invalid", "teamId": tid, "teamName": team["name"], "details": fin_probs})
+                if fix:
+                    fixed_teams.add(tid)
+                    self.dirty = True
 
         return {
             "issueCount": len(issues),
@@ -1089,11 +1572,14 @@ class SaveSession:
         pdata = payload.get("player", {})
         for k in (
             "name", "age", "nation", "reputation", "preferredMentality",
-            "setForRetirement", "monthsBenchedOrWithoutContract", "monthsSinceNewContract",
+            "setForRetirement", "isRetired", "monthsBenchedOrWithoutContract", "monthsSinceNewContract",
             "longevity", "temporaryStandIn", "dontReplaceOnRetire", "academyPlayer",
         ):
             if k in pdata:
-                p[k] = pdata[k]
+                if k in ("setForRetirement", "isRetired", "temporaryStandIn", "dontReplaceOnRetire", "academyPlayer"):
+                    p[k] = bool(pdata[k])
+                else:
+                    p[k] = pdata[k]
 
         if "skills" in pdata:
             p["skills"].update({k: float(v) for k, v in pdata["skills"].items()})
@@ -1319,11 +1805,14 @@ class SaveSession:
         sdata = payload.get("staff", {})
         for k in (
             "name", "age", "nation", "reputation", "preferredMentality",
-            "setForRetirement", "retirementConsiderationAge",
+            "setForRetirement", "isRetired", "retirementConsiderationAge",
             "monthsBenchedOrWithoutContract", "monthsSinceNewContract",
         ):
             if k in sdata:
-                s[k] = sdata[k]
+                if k in ("setForRetirement", "isRetired"):
+                    s[k] = bool(sdata[k])
+                else:
+                    s[k] = sdata[k]
         if "skills" in sdata:
             s["skills"].update({k: float(v) for k, v in sdata["skills"].items()})
         if "potential" in sdata:
@@ -1465,11 +1954,20 @@ class SaveSession:
             "branding", "academy", "academyFocus",
         ):
             if k in tdata:
-                t[k] = tdata[k]
+                if k in ("reputation", "financialStrength"):
+                    t[k] = int(_clamp(int(tdata[k]), 1, 20))
+                elif k in ("coffeeMachine", "cable", "ventilation", "recreation", "academy"):
+                    t[k] = int(_clamp(int(tdata[k]), 0, 4))
+                elif k == "branding":
+                    t[k] = int(_clamp(int(tdata[k]), 0, 10))
+                else:
+                    t[k] = tdata[k]
         if "owner" in tdata:
             t.setdefault("owner", {}).update(tdata["owner"])
         if "teamFinances" in tdata:
-            t.setdefault("teamFinances", {}).update(tdata["teamFinances"])
+            fin = t.setdefault("teamFinances", {})
+            fin.update(tdata["teamFinances"])
+            self._sanitize_team_finances(fin, check_only=False)
         if "teamCohesion" in tdata:
             t.setdefault("teamCohesion", {}).update(tdata["teamCohesion"])
         if "jobSecurity" in tdata:
@@ -1615,6 +2113,7 @@ class SaveSession:
             "preferredMentality": mentality,
             "languagesSpoken": langs,
             "setForRetirement": bool(pdata.get("setForRetirement", False)),
+            "isRetired": bool(pdata.get("isRetired", False)),
             "monthsBenchedOrWithoutContract": 0,
             "monthsSinceNewContract": 6,
             "reputationProgress": 0.0,
@@ -1741,6 +2240,7 @@ class SaveSession:
             "preferredMentality": mentality,
             "languagesSpoken": langs,
             "setForRetirement": bool(sdata.get("setForRetirement", False)),
+            "isRetired": bool(sdata.get("isRetired", False)),
             "monthsBenchedOrWithoutContract": 0,
             "monthsSinceNewContract": 6,
             "reputationProgress": 0.0,
@@ -3258,8 +3758,11 @@ class SaveSession:
             tid = int(t.get("id", 0) or 0)
             mc = t_match_counts.get(tid, 0)
             pa = [int(x or 0) for x in (t.get("playersAwarded") or []) if int(x or 0) > 0]
+            mvp_id = int(t.get("mvpId", 0) or 0)
+            evp_ids = [int(x or 0) for x in (t.get("evpIds") or []) if int(x or 0) > 0]
+            has_recorded = bool(pa or mvp_id > 0 or evp_ids)
             champ_id = champions_by_tid.get(tid, 0)
-            if mc == 0 and not pa and not champ_id:
+            if mc == 0 and not has_recorded and not champ_id:
                 continue
             end_dt = t_end.get(tid) or t_start.get(tid)
             months = set(t_months.get(tid, set()))
@@ -3268,6 +3771,7 @@ class SaveSession:
             yy, mm = (end_dt[0], end_dt[1]) if end_dt else (max(months) if months else (0, 0))
             rep = int(t.get("reputation", 1) or 1)
             slots = self._awards_for_reputation(rep)
+            aw_cnt = len(pa) if pa else ((1 if mvp_id > 0 else 0) + len(evp_ids))
             events_list.append(
                 {
                     "id": tid,
@@ -3282,8 +3786,10 @@ class SaveSession:
                     "matchCount": mc,
                     "championTeamId": champ_id,
                     "championName": self.teams_by_id.get(champ_id, {}).get("name", "—") if champ_id else "—",
-                    "awardsCount": len(pa),
-                    "hasRecordedAwards": len(pa) > 0,
+                    "awardsCount": aw_cnt,
+                    "hasRecordedAwards": has_recorded,
+                    "mvpId": mvp_id,
+                    "evpIds": evp_ids,
                 }
             )
 
@@ -3400,22 +3906,30 @@ class SaveSession:
                     for sk in ("kills", "assists", "deaths", "damage", "hsKills", "openingKills", "openingDeaths", "sniperKills", "clutchKills"):
                         agg[sk] += ps[sk]
 
-        # Match exact saved playerCareerStats for rating (filter by template + event months + event participants if known)
+        # Match exact saved playerCareerStats for rating:
+        # In CS Manager 1.11+, PlayerCareerStat.tournamentStageId matches TournamentStage.id directly;
+        # fallback to (template + event months + event participants) for legacy 1.10028 rows where stageId == 0.
+        stage_id_set = {int(sid) for sid in pl_info["stageIds"] if int(sid) > 0}
         event_teams = {agg["teamId"] for agg in p_map.values() if agg["teamId"]} | set(pl_info["placements"].keys())
         pcs_by_pid: dict[int, dict[str, Any]] = {}
         for row in pcs:
-            if int(row.get("tournamentTemplate", -1)) != tpl_sel:
-                continue
-            ym = (int(row.get("year", 0) or 0), int(row.get("month", 0) or 0))
-            if event_months and ym not in event_months:
-                continue
+            row_sid = int(row.get("tournamentStageId", 0) or 0)
+            if row_sid > 0:
+                if row_sid not in stage_id_set:
+                    continue
+            else:
+                if int(row.get("tournamentTemplate", -1)) != tpl_sel:
+                    continue
+                ym = (int(row.get("year", 0) or 0), int(row.get("month", 0) or 0))
+                if event_months and ym not in event_months:
+                    continue
             mw = int(row.get("matchesWon", 0) or 0)
             ml = int(row.get("matchesLost", 0) or 0)
             if mw + ml == 0:
                 continue
             pid = int(row.get("playerId", 0) or 0)
             rtid = int(row.get("teamId", 0) or 0)
-            if p_map and pid not in p_map and rtid not in event_teams:
+            if row_sid <= 0 and p_map and pid not in p_map and rtid not in event_teams:
                 continue
             cur = pcs_by_pid.setdefault(
                 pid,
@@ -3440,16 +3954,25 @@ class SaveSession:
             sel_meta = next((e for e in events_list if e["id"] == sel_id), None)
             return {"loaded": True, "events": events_list, "event": sel_meta, "players": []}
 
-        # Recorded awards on tournament object
+        # Recorded awards on tournament object (with 1.11 mvpId/evpIds fallback)
         pa_raw = [int(x or 0) for x in (t_sel.get("playersAwarded") or []) if int(x or 0) > 0]
         recorded_role_by_pid: dict[int, str] = {}
-        for idx, apid in enumerate(pa_raw):
-            if idx < slots["mvp"]:
-                recorded_role_by_pid[apid] = "MVP"
-            elif idx < slots["mvp"] + slots["evp"]:
-                recorded_role_by_pid[apid] = "EVP"
-            else:
-                recorded_role_by_pid[apid] = "HM"
+        if pa_raw:
+            for idx, apid in enumerate(pa_raw):
+                if idx < slots["mvp"]:
+                    recorded_role_by_pid[apid] = "MVP"
+                elif idx < slots["mvp"] + slots["evp"]:
+                    recorded_role_by_pid[apid] = "EVP"
+                else:
+                    recorded_role_by_pid[apid] = "HM"
+        else:
+            rec_mvp = int(t_sel.get("mvpId", 0) or 0)
+            if rec_mvp > 0 and slots["mvp"] > 0:
+                recorded_role_by_pid[rec_mvp] = "MVP"
+            for evid in (t_sel.get("evpIds") or []):
+                eid_i = int(evid or 0)
+                if eid_i > 0 and eid_i not in recorded_role_by_pid:
+                    recorded_role_by_pid[eid_i] = "EVP"
 
         # Determine event max matches & max playoff maps for sample stabilization & deep-run scaling
         sample_counts = [
@@ -3657,7 +4180,7 @@ class SaveSession:
     # ---------------------------------------------------------------------
 
     def get_bug_showcase(self) -> dict[str, Any]:
-        """Analyze blowout rates vs CS2 pro baselines, undeserved MVPs/EVPs, and irrational AI transfers."""
+        """Analyze blowout rates vs CS2 pro baselines, undeserved MVPs/EVPs, irrational AI transfers, and hidden engine bugs."""
         if not self.data:
             raise ValueError("No save loaded.")
 
@@ -3665,7 +4188,8 @@ class SaveSession:
         awards = self._showcase_awards()
         transfers = self._showcase_transfers()
         stability = self._showcase_stability()
-        findings = self._showcase_findings(blowouts, awards, transfers, stability)
+        engine_audit = self._showcase_engine_audit()
+        findings = self._showcase_findings(blowouts, awards, transfers, stability, engine_audit)
 
         return {
             "loaded": True,
@@ -3673,6 +4197,7 @@ class SaveSession:
             "awards": awards,
             "transfers": transfers,
             "stability": stability,
+            "engineAudit": engine_audit,
             "findings": findings,
         }
 
@@ -3682,12 +4207,22 @@ class SaveSession:
         awards: dict[str, Any],
         transfers: dict[str, Any],
         stability: dict[str, Any],
+        engine_audit: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Assemble unified decompiled-engine + empirical-save root causes dossier."""
         b = blowouts
         a = awards
         t = transfers
         s = stability
+        e = engine_audit or {}
+        wa = e.get("weaponAudit") or {}
+        ols_ai = e.get("skillOlsAi") or e.get("skillOlsAll") or {}
+        dead_names = [
+            r["label"]
+            for r in ols_ai.get("rows", [])
+            if r.get("status") in ("dead_engine", "dead_sim")
+        ]
+        unbuy_names = [w["name"] for w in wa.get("unbuyableWeapons", [])]
         return [
             {
                 "category": "Match & Round Simulation (Blowouts & Snowballs)",
@@ -3696,11 +4231,11 @@ class SaveSession:
                     {
                         "id": "combat-helmet",
                         "severity": "critical",
-                        "title": "1. Broken Helmet Damage Overwrite",
+                        "title": "1. Armored Body-Shot Dropoff Overwrite (Helmet HS Fixed in 1.11+)",
                         "symbol": "Weapon::CalculateDamage (Assembly-CSharp.dll)",
                         "liveImpact": f"{b.get('shutouts13_0', 0)} shutout 13-0 maps ({b.get('shutoutPct', 0)}%, {b.get('shutoutMultiplier', 0)}x pro avg) & {b.get('halves12_0', 0)} 12-0 halves.",
-                        "rootCause": "When a target has a helmet, damage is overwritten directly with `damage * armorMultiplier` — wiping out the headshot multiplier and distance dropoff. Armored winners take ~27 dmg from an AK headshot while unhelmeted broke defenders take ~144.",
-                        "devFix": "Apply `damage *= armorMultiplier` *after* headshot and range multipliers while keeping helmet penetration realistic instead of resetting the base scalar.",
+                        "rootCause": "In 1.11+ / 1.12001, the headshot+helmet branch was fixed (`dmg *= armorMultiplier`), but the `else if (kevlar)` body-shot branch right below still overwrites `dmg` with `this.damage * armorMultiplier` — wiping out the distance dropoff multiplier (`0.2x` floor) so armored players take up to ~3.8x more body damage than unarmored players at long range (and pre-1.11 saves also had the old helmet headshot bug).",
+                        "devFix": "Change `dmg = this.damage * this.armorMultiplier;` to `dmg *= this.armorMultiplier;` on the `else if (kevlar)` body-shot branch so distance dropoff is preserved.",
                     },
                     {
                         "id": "post-plant-copypaste",
@@ -3827,6 +4362,121 @@ class SaveSession:
                         "liveImpact": "Directly editing or transferring players without rebuilding tactics leaves invalid player IDs in lane slots and freezes simulated matches.",
                         "rootCause": "The match engine expects all 5 active `mapPositions` across every map and valid `iglId`/`sniperId` references in active `generalTactics` to correspond to unbenched players under contract.",
                         "devFix": "Ensure game-side fallback validation before match start; inside this editor, Transfers and Validate & Fix automatically call `recalculate_ai_tactics` to prevent corruption.",
+                    },
+                ],
+            },
+            {
+                "category": "Hidden Simulation & Economy Bugs (CS2 Rule Breaks)",
+                "tag": "Economy / Combat / Weapons",
+                "items": [
+                    {
+                        "id": "halftime-loss-bonus",
+                        "severity": "critical",
+                        "title": "14. Halftime Never Resets Loss Bonus + Triple `1900` Check + $16k OT",
+                        "symbol": "BaseMatchMap::ResetForHalf, BaseMatchTeam::GetLossBonusLevel, ApplyRoundMoney",
+                        "liveImpact": (
+                            f"AI-only close R14 win rate after losing R13 pistol: {e.get('r14LowLbAiPct', 0)}% with $1.4k vs {e.get('r14MaxLbAiPct', 0)}% with $3.4k ({e.get('r14MultAi', 0)}x surge); "
+                            f"{e.get('fullbuyTeamRoundPct', 0)}% of all team-rounds flagged 'Fullbuy'."
+                        ),
+                        "rootCause": "ResetForHalf resets cash ($800, or $16k OT instead of $10k/$12.5k MR3) but never resets team lossBonus back to $1,900. Losing R9-12 grants $3,400 R14 full buys after losing pistol! Also GetLossBonusLevel compares `lossBonus == 1900` three times (Levels 2/3/4), making $2,400/$2,900 report Max Level 5; ApplyRoundMoney pays flat $3,300/win with zero T survival penalty; PurchaseStage flags $16k team gear as 'Fullbuy'.",
+                        "devFix": "Reset `team1.lossBonus = team2.lossBonus = 1900` in ResetForHalf, fix GetLossBonusLevel checks (`1400/1900/2400/2900/3400`), use CS2 $10,000/$12,500 OT money, and add T-side survival $0 penalty.",
+                    },
+                    {
+                        "id": "dead-player-skills",
+                        "severity": "critical",
+                        "title": "15. Dead Skills (`Flicks` & `Composure`), Dead Sim Utility/Cover, IGL -10% & One-Sided Consistency",
+                        "symbol": "BaseMatchPlayer::CheckIfBulletHits & UpdateCurrentSkills; SimulationManager::DoFight & DoIsPlayerInCover",
+                        "liveImpact": (
+                            f"18-skill AI OLS (R^2={ols_ai.get('r2', 0)}, n={ols_ai.get('n', 0)}): dead/noise stats include {', '.join(dead_names[:5]) or 'Flicks, Composure, Utility, Tracking, Movement'} while Leadership/Utility correlate negatively."
+                        ),
+                        "rootCause": "CheckIfBulletHits computes `w_flick = 0.3 - w_track` and forgets to insert Skill 5 (Flicks), treating every player as 0 Flicks when targets move. Composure has 0 match reads. SimulationManager initializes `loc1=loc2=0` (zero utility/grenade effect), leaves `isMoving=false` (0 Tracking weight), and DoIsPlayerInCover overwrites `playersInCover[p] = false` immediately after rolling it. UpdateCurrentSkills silently nerfs IGLs by 0.90x across all 10 aim/weapon skills and caps Consistency at <=1.0x (pure penalty).",
+                        "devFix": "Insert `dict[5] = w_flick` in CheckIfBulletHits, wire Composure to clutch/low-HP checks, compute team utility + cover in SimulationManager, remove the unconditional `= false` overwrite, and center Consistency around 1.0x.",
+                    },
+                    {
+                        "id": "zero-sniper-kills",
+                        "severity": "high",
+                        "title": "16. Zero Sniper Kills Tracked Across Every Match in History",
+                        "symbol": "BaseMatchPlayer::AddDamageTaken -> MatchUtil::CreateRoundPlayerStat",
+                        "liveImpact": f"{e.get('sniperKills', 0)} sniper kills recorded out of {e.get('totalKills', 0):,} total kills ({e.get('sniperKillPct', 0)}%).",
+                        "rootCause": "CreateRoundPlayerStat checks `target.GetBestWeaponCarried().type == Sniper` instead of checking `shooter`, AND AddDamageTaken already called `target.RemoveAllEquipment()` five lines earlier so `target` holds `null`. AWPers always record 0 sniper kills and break manySniperKills/fewSniperKills insights.",
+                        "devFix": "Cache killer weapon type before removing victim equipment (or check `shooter.GetBestWeaponCarried()`) when recording MatrixKillType.sniperKill.",
+                    },
+                    {
+                        "id": "flash-assists-inverted-stun",
+                        "severity": "high",
+                        "title": "17. 0 Flash Assists Recorded & Inverted 2D Flashbang Stun Logic",
+                        "symbol": "MapPlayerStat & MatchEngineManager::HandleFlashUtility -> MatchEnginePlayer::UpdateMovement",
+                        "liveImpact": f"{e.get('flashAssists', 0)} flash assists across {e.get('totalRounds', 0):,} rounds; in 2D matches pros freeze more from weak grazes than bots do from full flashes.",
+                        "rootCause": "MapPlayerStat has `GetFlashAssists()` but no `SetFlashAssists()` method anywhere in the DLL, so flash assists remain 0 forever. In 2D live matches, HandleFlashUtility computes `stunChance = (flashedScore/3)*Lerp(0.7,0.3,skill/20)` (5%-23.3%), then sets `flashStunned = (stunChance <= Random.value)` — inverted! A 20-skill pro grazed by a flash freezes ~99.5% of the time.",
+                        "devFix": "Implement flash-assist tracking on blinded kills/assists and invert the comparison in HandleFlashUtility to `Random.value <= stunChance`.",
+                    },
+                    {
+                        "id": "zero-timeouts-ct-retarget",
+                        "severity": "critical",
+                        "title": "18. 0 Time-Out Wins, Broken CT Retargeting & 65% T-Sided Pistols / Upside-Down Map Balance",
+                        "symbol": "SimulationManager::SetAttackLaneDistribution & DoShootingChance",
+                        "liveImpact": (
+                            f"{e.get('timeoutWins', 0)} CT clock time-out wins ({e.get('timeoutWinPct', 0)}% vs ~6% CS2); close AI-only T-side wins {e.get('tPistolAiPct', 0)}% of pistols and {e.get('tGunAiPct', 0)}% of gun rounds."
+                        ),
+                        "rootCause": "At `stage == 4`, SetAttackLaneDistribution hardcodes `commitChance = 1.0f`, making the `timeLeft = -1` timeout branch unreachable dead code. When a CT gets a kill in DoShootingChance, it calls `DoTargetSelection(p, attackers, attackers)` instead of `(p, defenders, attackers)`, stripping CTs of teammate focus-fire stacking. Every map—including Train/Overpass/Inferno—becomes T-sided (~53-56% T).",
+                        "devFix": "Allow T-side time-outs when defensive utility/map control delays executes past stage 4, pass `(p, defenders, attackers)` on defender retargets, and rebalance pistol & retake odds.",
+                    },
+                    {
+                        "id": "weapons-ammo-unbuyable",
+                        "severity": "high",
+                        "title": "19. Infinite Ammo / Zero Reloads, Unbuyable Tier-Shadowed Guns & No M4->AK Upgrade",
+                        "symbol": "Weapon, Weapon::IsBetterThan, WeaponFunctions::GetBestWeaponAffordable, CheckIfBulletHits",
+                        "liveImpact": (
+                            f"{wa.get('unbuyableCount', 0)}/{wa.get('totalWeapons', 0)} guns in this save's DB are 100% unbuyable ({', '.join(unbuy_names) or 'none'}); 0 reload downtime ever occurs."
+                        ),
+                        "rootCause": "Weapon::ammo and reloadTime are never read outside Weapon::Clone() (no 20-rd M4A1-S or 5-rd AWP reload penalties). GetBestWeaponAffordable picks randomly from the single highest affordable `tier`, permanently shadowing AUG/SG553 (Tier 4 > AK/M4 cost), SCAR-20/G3SG1 (Tier 5 < Tier 6 AWP), and PP-Bizon (Tier 1). IsBetterThan checks `tier > other.tier`, so CTs never pick up dropped AK-47s. CheckIfBulletHits applies `0.15x` HS multiplier to ALL snipers (crippling SSG 08 Scouts).",
+                        "devFix": "Simulate magazine/reload intervals, pick by role/value instead of strict max-tier (or put AUG/SG553 in Tier 5 / price-weighted choice), allow CT M4->AK upgrades, and exempt SSG 08 from the AWP HS nerf.",
+                    },
+                ],
+            },
+            {
+                "category": "Progression, Stats & Career Logic Bugs",
+                "tag": "Growth / Rating / Staff",
+                "items": [
+                    {
+                        "id": "inverted-youth-aging",
+                        "severity": "high",
+                        "title": "20. 'Reverse Benjamin Button' Aging: Youth Gain Bonus Above Potential, Then Regress to Peak",
+                        "symbol": "Player::GetSkillPracticeChange",
+                        "liveImpact": (
+                            f"AI ages 17-18 exceeding potential: {e.get('age17_18OverPotAiPct', 0)}% vs Age 24 'peak': {e.get('age24OverPotAiPct', 0)}% ({e.get('totalSkillsOver20', 0)} skills > 20.0 cap)."
+                        ),
+                        "rootCause": "Computes `yearsToPeak = peakAge - age` (+5 to +13 for teens), then adds `+yearsToPeak / 2.0f` instead of subtracting it before clamping to 20.5. Teens overshoot their own potential (`ChangeSkill` clamps at 20.5 instead of 20.0) and lose target ceiling every birthday toward their nominal peak age.",
+                        "devFix": "Negate pre-peak offset (`ageModifier = -yearsToPeak / 2.0f`) and clamp base potential/skill changes to `<= 20.0`.",
+                    },
+                    {
+                        "id": "fake-clutches-saves",
+                        "severity": "warn",
+                        "title": "21. Inflated Fake 'Clutches' (~4x CS2) & Fake 'Saves' (~1 in 4 Rounds)",
+                        "symbol": "BaseMatchMap::EndRound & MatchUtil::CreateRoundPlayerStat",
+                        "liveImpact": (
+                            f"{e.get('clutchesWonPerMap', 0)} clutches won/map ({e.get('clutchKillSharePct', 0)}% of all kills flagged 'clutchKills'); {e.get('savesPerMap', 0)} saves/map ({e.get('saveRoundPct', 0)}% of rounds)."
+                        ),
+                        "rootCause": "EndRound increments `ClutchesWon` whenever the winning team has 1 survivor at round end—even in a 5v1 bomb detonation or 2v1 trade with no 1vX duel! CreateRoundPlayerStat marks exit frags by a dying last survivor as `clutchKills`. EndRound logs a 'Save' whenever any losing player survives (failed retakes, lost pistols).",
+                        "devFix": "Record a 1vX clutch state flag when a team drops to 1 alive while >=1 enemy remains alive, only award `clutchKills`/`ClutchesWon` if that team wins, and require a gun-round survive after saving.",
+                    },
+                    {
+                        "id": "rating1-assists-momentum",
+                        "severity": "warn",
+                        "title": "22. 2013 HLTV Rating 1.0 (0 ADR/Assist Weight), 27-Dmg Assists & Wiped Round Momentum",
+                        "symbol": "MatchPlayerData::CalculateAndSetRating, BaseMatchPlayer::AddDamageTaken, SimulationManager::SimulateNextStep",
+                        "liveImpact": f"Assists/kill = {e.get('assistsPerKillPct', 0)}% (from 27+ dmg threshold); high-ADR supports get 0 rating credit for damage/assists/opening impact.",
+                        "rootCause": "Match rating uses the legacy 2013 HLTV 1.0 formula `(KPR/0.679 + 0.7*Survival/0.317 + RMK/1.277)/2.7`, completely ignoring ADR, assists, KAST, opening duels, and clutches. Assist threshold is hardcoded to `>=27` dmg instead of CS2's 41. SimulateNextStep calls `moodChangesFromRounds.Clear()` every round, wiping simulated match tilt/momentum after 1 round.",
+                        "devFix": "Upgrade rating formula toward HLTV 2.0/2.1 (KAST, ADR, Impact, KPR, DPR), set assist threshold to 41 dmg, and preserve rolling round mood history.",
+                    },
+                    {
+                        "id": "immortal-contracted-staff",
+                        "severity": "info",
+                        "title": "23. Immortal Contracted Staffers (`setForRetirement` Unreachable Branch)",
+                        "symbol": "DashboardManager::CheckForRetirements",
+                        "liveImpact": f"{e.get('staffSetForRetirement', 0)} staff currently flagged `setForRetirement` across {e.get('staffTotal', 0)} staffers (contracted flags get permanently skipped).",
+                        "rootCause": "The staff retirement loop executes `if (staff.setForRetirement) continue;` on the very first check, making the downstream `if (staff.setForRetirement && !IsFixed) RetireStaff(staff);` cleanup branch 100% unreachable once a staffer asks to retire while under contract.",
+                        "devFix": "Check pending `setForRetirement` staff whose contract has expired *before* the early `continue`, matching the player retirement loop.",
                     },
                 ],
             },
@@ -4056,9 +4706,9 @@ class SaveSession:
             "examples": examples[:120],
             "rootCauses": [
                 {
-                    "title": "1. Broken Helmet Damage Overwrite",
+                    "title": "1. Armored Body-Shot Dropoff Overwrite (Helmet HS Fixed in 1.11+)",
                     "symbol": "Weapon::CalculateDamage",
-                    "summary": "When a target has a helmet, damage is overwritten with `damage * armorMultiplier` — wiping out the headshot multiplier and distance dropoff. Winners with helmets take ~27 dmg from an AK headshot while unhelmeted broke defenders take ~144.",
+                    "summary": "In 1.11+ / 1.12001, helmet headshots now multiply correctly (`dmg *= armorMultiplier`), but the `else if (kevlar)` body-shot branch still overwrites `dmg` with `this.damage * armorMultiplier`, wiping out distance dropoff (up to ~3.8x extra body damage at long range; pre-1.11 saves also had the old helmet HS bug).",
                 },
                 {
                     "title": "2. Post-Plant Probabilities Copy-Paste Bug",
@@ -4171,11 +4821,15 @@ class SaveSession:
             return placements
 
         pcs_by_tpl_ym: dict[tuple[int, int, int], list[dict[str, Any]]] = {}
+        pcs_by_stage_id: dict[int, list[dict[str, Any]]] = {}
         for r in pcs:
             mw = int(r.get("matchesWon", 0) or 0)
             ml = int(r.get("matchesLost", 0) or 0)
             if mw + ml <= 0:
                 continue
+            sid_r = int(r.get("tournamentStageId", 0) or 0)
+            if sid_r > 0:
+                pcs_by_stage_id.setdefault(sid_r, []).append(r)
             key = (int(r.get("tournamentTemplate", 0)), int(r.get("year", 0)), int(r.get("month", 0)))
             pcs_by_tpl_ym.setdefault(key, []).append(r)
 
@@ -4240,6 +4894,11 @@ class SaveSession:
             tid = int(t.get("id", 0))
             pa = t.get("playersAwarded") or []
             if not pa:
+                rec_mvp = int(t.get("mvpId", 0) or 0)
+                rec_evps = [int(x or 0) for x in (t.get("evpIds") or []) if int(x or 0) > 0]
+                if rec_mvp > 0 or rec_evps:
+                    pa = ([rec_mvp] if rec_mvp > 0 else []) + rec_evps
+            if not pa:
                 continue
             tpl = int(t.get("template", 0))
             months = set(t_months.get(tid, set()))
@@ -4256,25 +4915,37 @@ class SaveSession:
                 continue
 
             placements = _team_placements(tid)
+            stage_rows = [
+                r
+                for st_obj in stages_by_tid.get(tid, [])
+                for r in pcs_by_stage_id.get(int(st_obj.get("id", 0) or 0), [])
+            ]
+            if stage_rows:
+                eval_rows = stage_rows
+            else:
+                eval_rows = [
+                    r
+                    for yy, mm in months
+                    for r in pcs_by_tpl_ym.get((tpl, yy, mm), [])
+                ]
             pstats: dict[int, dict[str, Any]] = {}
-            for yy, mm in months:
-                for r in pcs_by_tpl_ym.get((tpl, yy, mm), []):
-                    pid = int(r.get("playerId", 0))
-                    st = pstats.setdefault(
-                        pid,
-                        {"m": 0, "mw": 0, "ml": 0, "rat_sum": 0.0, "rp": 0, "k": 0, "d": 0, "dmg": 0, "team_id": 0},
-                    )
-                    mw = int(r.get("matchesWon", 0) or 0)
-                    ml = int(r.get("matchesLost", 0) or 0)
-                    st["m"] += mw + ml
-                    st["mw"] += mw
-                    st["ml"] += ml
-                    st["rat_sum"] += float(r.get("accumulativeRating", 0.0) or 0.0)
-                    st["rp"] += int(r.get("roundsPlayed", 0) or 0)
-                    st["k"] += int(r.get("accumulatedKills", 0) or 0)
-                    st["d"] += int(r.get("accumulateDeaths", 0) or 0)
-                    st["dmg"] += int(r.get("accumulatedDamage", 0) or 0)
-                    st["team_id"] = int(r.get("teamId", 0) or 0)
+            for r in eval_rows:
+                pid = int(r.get("playerId", 0))
+                st = pstats.setdefault(
+                    pid,
+                    {"m": 0, "mw": 0, "ml": 0, "rat_sum": 0.0, "rp": 0, "k": 0, "d": 0, "dmg": 0, "team_id": 0},
+                )
+                mw = int(r.get("matchesWon", 0) or 0)
+                ml = int(r.get("matchesLost", 0) or 0)
+                st["m"] += mw + ml
+                st["mw"] += mw
+                st["ml"] += ml
+                st["rat_sum"] += float(r.get("accumulativeRating", 0.0) or 0.0)
+                st["rp"] += int(r.get("roundsPlayed", 0) or 0)
+                st["k"] += int(r.get("accumulatedKills", 0) or 0)
+                st["d"] += int(r.get("accumulateDeaths", 0) or 0)
+                st["dmg"] += int(r.get("accumulatedDamage", 0) or 0)
+                st["team_id"] = int(r.get("teamId", 0) or 0)
 
             max_m = max((st["m"] for st in pstats.values()), default=0)
             min_q = max(2, int(round(max_m * 0.45))) if max_m >= 4 else 1
@@ -5272,6 +5943,697 @@ class SaveSession:
                     "summary": "Because every team dumps decent starters onto the bench and vultures prioritize benched players, single teams burn through 5-8 player moves and 5-14 staff changes in one season, crushing average tenure well below the 6-month CS2 pro low end.",
                 },
             ],
+        }
+
+    _SKILL_ENGINE_META: dict[str, tuple[str, str, str]] = {
+        "reactions": ("active", "ACTIVE", "Controls first-shot delay in SimulationManager::DoTimeUntilNextShot (+ 2D engine)"),
+        "crosshairPlacement": ("active", "ACTIVE", "50% weight on shot-1 accuracy in BaseMatchPlayer::CheckIfBulletHits"),
+        "rifles": ("active", "ACTIVE", "50% shot-1 weapon-skill weight for rifles (used in >70% of rounds)"),
+        "consistency": ("active", "ONE-SIDED", "Per-skill Lerp(0.5, 1.0) + rng(0..0.5) capped at 1.0x — pure downside penalty, never >1.0x"),
+        "flicks": ("dead_engine", "DEAD (ENGINE)", "Forgotten in CheckIfBulletHits dict (0% weight everywhere; nerfs moving-target aim up to -30%)"),
+        "composure": ("dead_engine", "DEAD (ENGINE)", "0 match-simulation reads anywhere in Assembly-CSharp.dll (purely cosmetic)"),
+        "utility": ("dead_sim", "DEAD (SIM)", "SimulationManager passes loc1=0, loc2=0; grenades/utility never affect simulated fights"),
+        "tracking": ("dead_sim", "DEAD (SIM)", "isMoving stays false in SimulationManager -> 0% weight in simulated fights"),
+        "movement": ("dead_sim", "DEAD (SIM)", "DoIsPlayerInCover unconditionally overwrites playersInCover[p] = false"),
+        "leadership": ("trap", "IGL NERF", "High Leadership triggers IGL assignment -> hidden -10% nerf to all 10 mechanical & weapon skills"),
+        "sprayControl": ("minor", "MINOR", "Only used in follow-up recoil shots (0% weight on shot 1)"),
+        "pistols": ("minor", "MINOR", "Active on pistol/eco rounds only (~10% of rounds)"),
+        "smgs": ("minor", "MINOR", "Rarely active (tier-2 pistols & force rifles crowd out SMGs)"),
+        "snipers": ("minor", "MINOR", "Only active for designated primary/secondary AWPers"),
+        "overview": ("minor", "MINOR", "Minor team overview bonus + half of overwritten cover roll"),
+        "decisions": ("minor", "MINOR", "Minor team decision power + overwritten cover roll + bomb defuse stick"),
+        "teamwork": ("minor", "MINOR", "Only affects weapon drop priority/budget — 0 direct duel accuracy effect"),
+        "aggression": ("minor", "MINOR", "Controls SimulationManager fight/commit frequency; excluded from practical skill average"),
+    }
+
+    @staticmethod
+    def _cs2_expected_side(map_name: str) -> tuple[str, bool]:
+        low = (map_name or "").lower()
+        if "train" in low:
+            return "CT-sided (~42% T)", True
+        if "nuke" in low:
+            return "CT-sided (~44% T)", True
+        if "overpass" in low:
+            return "CT-sided (~45% T)", True
+        if "inferno" in low:
+            return "Slight CT (~48% T)", True
+        if "ancient" in low:
+            return "Slight CT (~48% T)", True
+        if "mirage" in low:
+            return "Balanced (~49% T)", False
+        if "dust" in low:
+            return "Balanced (~50% T)", False
+        if "anubis" in low:
+            return "T-sided (~55% T)", False
+        return "Balanced (~50% T)", False
+
+    @classmethod
+    def _compute_skill_ols(
+        cls,
+        p_agg: dict[int, list[int]],
+        players_by_id: dict[int, dict[str, Any]],
+        exclude_team_id: int | None,
+        contract_by_pid: dict[int, dict[str, Any]],
+    ) -> dict[str, Any]:
+        skill_meta = PLAYER_SKILLS
+        p_dim = len(skill_meta) + 1
+
+        # Build rated pool with adaptive round threshold so smaller/younger saves still resolve cleanly
+        chosen_min_r = 400
+        rows: list[tuple[float, list[float]]] = []
+        for threshold in (400, 150, 50, 1):
+            chosen_min_r = threshold
+            candidate: list[tuple[float, list[float]]] = []
+            for pid, st in p_agg.items():
+                rds, k, de, k2, k3, k4, k5 = st
+                if rds < threshold:
+                    continue
+                p_obj = players_by_id.get(pid)
+                if not p_obj:
+                    continue
+                if exclude_team_id:
+                    c = contract_by_pid.get(pid)
+                    if c and int(c.get("teamId", 0) or 0) == exclude_team_id:
+                        continue
+                k1 = max(0, k - 2 * k2 - 3 * k3 - 4 * k4 - 5 * k5)
+                kr = (k / rds) / 0.679
+                sr = ((rds - de) / rds) / 0.317
+                rmk = (k1 + 4 * k2 + 9 * k3 + 16 * k4 + 25 * k5) / rds / 1.277
+                rat = (kr + 0.7 * sr + rmk) / 2.7
+                sk = p_obj.get("skills") or {}
+                candidate.append((rat, [float(sk.get(sm["key"], 0.0) or 0.0) for sm in skill_meta]))
+            rows = candidate
+            if len(rows) >= 40 or threshold == 1:
+                break
+
+        n = len(rows)
+        if n < p_dim + 6:
+            return {"n": n, "r2": 0.0, "minRounds": chosen_min_r, "rows": []}
+
+        x_mat = [[1.0] + r[1] for r in rows]
+        y_vec = [r[0] for r in rows]
+        xtx = [[sum(x_mat[i][a] * x_mat[i][b] for i in range(n)) for b in range(p_dim)] for a in range(p_dim)]
+        xty = [sum(x_mat[i][a] * y_vec[i] for i in range(n)) for a in range(p_dim)]
+
+        aug = [xtx[i][:] + [xty[i]] for i in range(p_dim)]
+        for col in range(p_dim):
+            piv = max(range(col, p_dim), key=lambda r_idx: abs(aug[r_idx][col]))
+            aug[col], aug[piv] = aug[piv], aug[col]
+            if abs(aug[col][col]) < 1e-12:
+                return {"n": n, "r2": 0.0, "minRounds": chosen_min_r, "rows": []}
+            for r_idx in range(p_dim):
+                if r_idx != col:
+                    factor = aug[r_idx][col] / aug[col][col]
+                    for c_idx in range(col, p_dim + 1):
+                        aug[r_idx][c_idx] -= factor * aug[col][c_idx]
+        beta = [aug[i][p_dim] / aug[i][i] for i in range(p_dim)]
+
+        y_hat = [sum(x_mat[i][j] * beta[j] for j in range(p_dim)) for i in range(n)]
+        ss_res = sum((y_vec[i] - y_hat[i]) ** 2 for i in range(n))
+        y_mean = sum(y_vec) / n
+        ss_tot = sum((yv - y_mean) ** 2 for yv in y_vec)
+        r2 = 1.0 - (ss_res / ss_tot) if ss_tot > 1e-12 else 0.0
+        sigma2 = max(0.0, ss_res / max(1, n - p_dim))
+
+        inv = [xtx[i][:] + [1.0 if i == j else 0.0 for j in range(p_dim)] for i in range(p_dim)]
+        for col in range(p_dim):
+            piv = max(range(col, p_dim), key=lambda r_idx: abs(inv[r_idx][col]))
+            inv[col], inv[piv] = inv[piv], inv[col]
+            div_val = inv[col][col]
+            if abs(div_val) < 1e-12:
+                return {"n": n, "r2": round(r2, 4), "minRounds": chosen_min_r, "rows": []}
+            inv[col] = [v / div_val for v in inv[col]]
+            for r_idx in range(p_dim):
+                if r_idx != col:
+                    factor = inv[r_idx][col]
+                    inv[r_idx] = [inv[r_idx][c_idx] - factor * inv[col][c_idx] for c_idx in range(2 * p_dim)]
+
+        out_rows = []
+        for idx_s, sm in enumerate(skill_meta, 1):
+            var_j = max(0.0, sigma2 * inv[idx_s][p_dim + idx_s])
+            se_j = math.sqrt(var_j)
+            t_stat = beta[idx_s] / se_j if se_j > 1e-12 else 0.0
+            status, badge_lbl, note = cls._SKILL_ENGINE_META.get(sm["key"], ("minor", "MINOR", ""))
+            out_rows.append(
+                {
+                    "id": sm["id"],
+                    "key": sm["key"],
+                    "label": sm["label"],
+                    "group": sm["group"],
+                    "beta": round(beta[idx_s], 5),
+                    "tStat": round(t_stat, 2),
+                    "significant": abs(t_stat) >= 2.5,
+                    "status": status,
+                    "badge": badge_lbl,
+                    "note": note,
+                }
+            )
+
+        out_rows.sort(key=lambda r: ({"dead_engine": 0, "dead_sim": 1, "trap": 2, "active": 3, "minor": 4}.get(r["status"], 9), -abs(r["tStat"])))
+        return {
+            "n": n,
+            "r2": round(r2, 4),
+            "minRounds": chosen_min_r,
+            "rows": out_rows,
+        }
+
+    @staticmethod
+    def _audit_weapons_dynamic(weapons: list[dict[str, Any]], custom_db: str) -> dict[str, Any]:
+        type_names = {0: "Pistol", 1: "SMG", 2: "Rifle", 3: "Sniper"}
+        avail_names = {0: "T-Only", 1: "CT-Only", 2: "Both"}
+
+        def w_name(w: dict[str, Any]) -> str:
+            return str(w.get("customName") or w.get("name") or f"Weapon #{w.get('id', 0)}")
+
+        if not weapons:
+            return {
+                "totalWeapons": 0,
+                "unbuyableCount": 0,
+                "unbuyableWeapons": [],
+                "pistolAnomalies": [],
+                "customDatabase": custom_db,
+                "engineConstants": [],
+            }
+
+        budgets = sorted({0, 800, 1500, 2000, 3000, 5000, 16000} | {int(w.get("price", 0) or 0) for w in weapons} | set(range(0, 16050, 50)))
+        reachable_ids: set[int] = set()
+        for is_atk in (True, False):
+            excluded_side = 1 if is_atk else 0
+            for allow_sniper in (True, False):
+                for bud in budgets:
+                    elig = [
+                        w
+                        for w in weapons
+                        if int(w.get("price", 0) or 0) <= bud
+                        and int(w.get("availability", 2) or 0) != excluded_side
+                        and (allow_sniper or int(w.get("type", 0) or 0) != 3)
+                    ]
+                    if not elig:
+                        continue
+                    best_tier = max(int(w.get("tier", 0) or 0) for w in elig)
+                    for w in elig:
+                        if int(w.get("tier", 0) or 0) == best_tier:
+                            reachable_ids.add(int(w.get("id", 0) or 0))
+
+        unbuyable_rows: list[dict[str, Any]] = []
+        pistol_rows: list[dict[str, Any]] = []
+        tier2_pistols = [
+            w for w in weapons
+            if int(w.get("type", -1)) == 0 and int(w.get("tier", 0) or 0) == 2 and int(w.get("price", 0) or 0) <= 800
+        ]
+
+        for w in sorted(weapons, key=lambda x: (-int(x.get("tier", 0) or 0), int(x.get("price", 0) or 0), int(x.get("id", 0) or 0))):
+            wid = int(w.get("id", 0) or 0)
+            wtype = int(w.get("type", 0) or 0)
+            wtier = int(w.get("tier", 0) or 0)
+            wprice = int(w.get("price", 0) or 0)
+            wavail = int(w.get("availability", 2) or 0)
+            name = w_name(w)
+
+            if wid not in (1, 2) and wid not in reachable_ids:
+                # Find why it is shadowed in WeaponFunctions::GetBestWeaponAffordable
+                blockers = []
+                for cand in weapons:
+                    ctier = int(cand.get("tier", 0) or 0)
+                    cprice = int(cand.get("price", 0) or 0)
+                    cavail = int(cand.get("availability", 2) or 0)
+                    ctype = int(cand.get("type", 0) or 0)
+                    if ctier <= wtier or cprice > wprice:
+                        continue
+                    if cavail != 2 and wavail != 2 and cavail != wavail:
+                        continue
+                    if ctype == 3 and wtype != 3:
+                        continue
+                    blockers.append(cand)
+                blockers.sort(key=lambda c: (-int(c.get("tier", 0) or 0), int(c.get("price", 0) or 0)))
+                if blockers:
+                    top_names = ", ".join(f"{w_name(c)} (T{c.get('tier')} ${int(c.get('price', 0) or 0):,})" for c in blockers[:2])
+                    reason = f"Shadowed at <=${wprice:,} by higher-tier {top_names}"
+                elif wtype == 3:
+                    reason = "Sniper role only buys highest affordable tier"
+                else:
+                    reason = f"Shadowed by higher-tier guns below ${wprice:,}"
+                unbuyable_rows.append(
+                    {
+                        "id": wid,
+                        "name": name,
+                        "category": "UNBUYABLE",
+                        "typeLabel": type_names.get(wtype, str(wtype)),
+                        "sideLabel": avail_names.get(wavail, str(wavail)),
+                        "tier": wtier,
+                        "price": wprice,
+                        "diagnosis": reason,
+                    }
+                )
+            elif wtype == 0 and wtier == 2 and wprice <= 800:
+                dmg = float(w.get("damage", 0) or 0)
+                mov_pen = float(w.get("movingAccuracyPenalty", 0) or 0)
+                acc = float(w.get("accuracy", 0) or 0)
+                if "p2000" in name.lower() and wprice > 0:
+                    pistol_rows.append(
+                        {
+                            "id": wid,
+                            "name": name,
+                            "category": "PISTOL ANOMALY",
+                            "typeLabel": type_names.get(wtype, "Pistol"),
+                            "sideLabel": avail_names.get(wavail, "CT-Only"),
+                            "tier": wtier,
+                            "price": wprice,
+                            "diagnosis": f"Costs ${wprice} over free USP-S and shares Tier 2 random pool with Deagle/R8/Five-SeveN ({len(tier2_pistols)} Tier-2 pistols).",
+                        }
+                    )
+                elif dmg >= 70 or mov_pen <= 0.15:
+                    notes = []
+                    if dmg >= 70:
+                        notes.append(f"{int(dmg)} dmg (AWP-tier body chunk)")
+                    if acc >= 32:
+                        notes.append(f"{acc:.0f} acc (matches AWP)")
+                    if mov_pen <= 0.15:
+                        notes.append(f"{mov_pen:.3f} moving penalty (full-run laser)")
+                    pistol_rows.append(
+                        {
+                            "id": wid,
+                            "name": name,
+                            "category": "PISTOL ANOMALY",
+                            "typeLabel": type_names.get(wtype, "Pistol"),
+                            "sideLabel": avail_names.get(wavail, "Both"),
+                            "tier": wtier,
+                            "price": wprice,
+                            "diagnosis": "Pistol-round Tier-2 outlier: " + ", ".join(notes) + ".",
+                        }
+                    )
+
+        return {
+            "totalWeapons": len(weapons),
+            "unbuyableCount": len(unbuyable_rows),
+            "unbuyableWeapons": unbuyable_rows,
+            "pistolAnomalies": pistol_rows,
+            "customDatabase": custom_db,
+            "engineConstants": [
+                "Weapon::ammo & Weapon::reloadTime have 0 gameplay reads outside Clone() — infinite magazines and zero reload downtime.",
+                "Weapon::IsBetterThan checks `tier > other.tier` strictly, so CTs with Tier 5 M4A4/M4A1-S ($2,900) never upgrade to dropped Tier 5 AK-47s ($2,700).",
+                "WeaponFunctions::GetBestWeaponAffordable picks uniformly at random across ALL affordable guns sharing max tier (e.g. $200 P2000 == $700 Deagle at $800 pistol buy).",
+                "BaseMatchPlayer::CheckIfBulletHits multiplies headshot probability by 0.15x for all Weapon.Type.sniper guns — crippling SSG 08 Scout headshots.",
+            ],
+        }
+
+    def _showcase_engine_audit(self) -> dict[str, Any]:
+        """Audit hidden C# engine bugs (halftime LB carryover, dead skills, aging, weapons, fake stats) with anti-skew filters."""
+        assert self.data is not None
+        _, _, map_names = self._stats_lookups()
+        user_tid = int(((self.data.get("profile") or {}).get("team")) or 0)
+        user_team_name = self.teams_by_id.get(user_tid, {}).get("name", "") if user_tid else ""
+        custom_db = str(self.data.get("customDatabase") or "")
+        workshop_db = bool(self.data.get("workshopDatabase", False))
+
+        total_maps = 0
+        total_rounds = 0
+        total_k = 0
+        total_a = 0
+        total_fa = 0
+        total_sk = 0
+        total_ck = 0
+        timeout_wins = 0
+        aborted_zero = 0
+        total_clutches = 0
+        total_saves = 0
+        total_fullbuys = 0
+
+        lb_buckets = (1400, 1900, 2400, 2900, 3400)
+        ht_all: dict[int, list[int]] = {lb: [0, 0] for lb in lb_buckets}
+        ht_ai: dict[int, list[int]] = {lb: [0, 0] for lb in lb_buckets}
+
+        t_pis_all = [0, 0]
+        t_pis_ai = [0, 0]
+        t_gun_all = [0, 0]
+        t_gun_ai = [0, 0]
+        map_sides: dict[int, list[int]] = {}  # mid -> [all_w, all_n, all_pw, all_pn, ai_w, ai_n, ai_pw, ai_pn]
+
+        p_agg: dict[int, list[int]] = {}  # pid -> [rds, k, d, k2, k3, k4, k5]
+
+        for m in self.data.get("matches", {}).get("matches", []):
+            mms = m.get("matchMaps") or []
+            if not mms:
+                continue
+            t1_id = int(m.get("team1Id", 0) or 0)
+            t2_id = int(m.get("team2Id", 0) or 0)
+            is_ai_match = bool(user_tid == 0 or (t1_id != user_tid and t2_id != user_tid))
+            o1 = float(m.get("team1PreMatchOdds", 0.5) or 0.5)
+            is_ht_close = 0.42 <= o1 <= 0.58
+            is_side_close = 0.45 <= o1 <= 0.55
+            mp_by_mid = {int(mp.get("mapId", 0) or 0): mp for mp in (m.get("mapPicks") or []) if mp.get("mapId")}
+
+            for mm in mms:
+                rounds = mm.get("baseMatchRounds") or []
+                r_cnt = len(rounds)
+                if not r_cnt:
+                    continue
+                total_maps += 1
+                total_rounds += r_cnt
+                total_clutches += int(mm.get("team1ClutchesWon", 0) or 0) + int(mm.get("team2ClutchesWon", 0) or 0)
+                total_saves += int(mm.get("team1Saves", 0) or 0) + int(mm.get("team2Saves", 0) or 0)
+                total_fullbuys += int(mm.get("team1Fullbuys", 0) or 0) + int(mm.get("team2Fullbuys", 0) or 0)
+
+                mid = int(mm.get("mapId", 0) or 0)
+                rds_by_num: dict[int, int] = {}
+                inferred_h1_t = 0
+                for r in rounds:
+                    rn = int(r.get("number", 0) or 0)
+                    rw = int(r.get("winner", 0) or 0)
+                    wt = int(r.get("winningType", 0) or 0)
+                    rds_by_num[rn] = rw
+                    if wt == 0:
+                        if rw != 0:
+                            timeout_wins += 1
+                        else:
+                            aborted_zero += 1
+                    if not inferred_h1_t and rw in (t1_id, t2_id):
+                        if 1 <= rn <= 12:
+                            if wt == 2:
+                                inferred_h1_t = rw
+                            elif wt == 3:
+                                inferred_h1_t = t2_id if rw == t1_id else t1_id
+                        elif 13 <= rn <= 24:
+                            if wt == 2:
+                                inferred_h1_t = t2_id if rw == t1_id else t1_id
+                            elif wt == 3:
+                                inferred_h1_t = rw
+
+                # Halftime Loss-Bonus Carryover Proof (close matches)
+                if is_ht_close and 13 in rds_by_num and 14 in rds_by_num:
+                    r13_winner = rds_by_num[13]
+                    if r13_winner in (t1_id, t2_id):
+                        r13_loser = t2_id if r13_winner == t1_id else t1_id
+                        lb = 1900
+                        for rn in range(1, 13):
+                            rw_h1 = rds_by_num.get(rn)
+                            if rw_h1 not in (t1_id, t2_id):
+                                break
+                            lb = max(1400, lb - 500) if rw_h1 == r13_loser else min(3400, lb + 500)
+                        won_r14 = 1 if rds_by_num[14] == r13_loser else 0
+                        ht_all[lb][1] += 1
+                        ht_all[lb][0] += won_r14
+                        if is_ai_match:
+                            ht_ai[lb][1] += 1
+                            ht_ai[lb][0] += won_r14
+
+                # Close-match T vs CT balance (regulation R1..R24)
+                if is_side_close:
+                    mp = mp_by_mid.get(mid)
+                    if mp is not None:
+                        cb = int(mp.get("choiceBy", 0) or 0)
+                        h1_t = t1_id if (cb == t1_id or cb == 0) else t2_id
+                    else:
+                        h1_t = inferred_h1_t
+                    if h1_t in (t1_id, t2_id):
+                        h2_t = t2_id if h1_t == t1_id else t1_id
+                        ms_row = map_sides.setdefault(mid, [0, 0, 0, 0, 0, 0, 0, 0])
+                        for rn, rw in rds_by_num.items():
+                            if rn < 1 or rn > 24 or rw not in (t1_id, t2_id):
+                                continue
+                            t_side = h1_t if rn <= 12 else h2_t
+                            t_won = 1 if rw == t_side else 0
+                            ms_row[1] += 1
+                            ms_row[0] += t_won
+                            if is_ai_match:
+                                ms_row[5] += 1
+                                ms_row[4] += t_won
+                            if rn in (1, 13):
+                                t_pis_all[1] += 1
+                                t_pis_all[0] += t_won
+                                ms_row[3] += 1
+                                ms_row[2] += t_won
+                                if is_ai_match:
+                                    t_pis_ai[1] += 1
+                                    t_pis_ai[0] += t_won
+                                    ms_row[7] += 1
+                                    ms_row[6] += t_won
+                            else:
+                                t_gun_all[1] += 1
+                                t_gun_all[0] += t_won
+                                if is_ai_match:
+                                    t_gun_ai[1] += 1
+                                    t_gun_ai[0] += t_won
+
+                # Player map stats & counters
+                for ps in mm.get("playerStats") or []:
+                    dd = ps.get("data") or []
+                    if len(dd) < 11:
+                        continue
+                    pid = int(dd[0])
+                    if not pid:
+                        continue
+                    a = int(dd[1])
+                    fa = int(dd[2])
+                    de = int(dd[3])
+                    k2 = int(dd[6])
+                    k3 = int(dd[7])
+                    k4 = int(dd[8])
+                    k5 = int(dd[9])
+                    k = sk_cnt = ck_cnt = 0
+                    for mk in ps.get("matrixKills") or []:
+                        md = mk.get("data") or []
+                        if len(md) >= 5:
+                            k += int(md[1])
+                            sk_cnt += int(md[3])
+                            ck_cnt += int(md[4])
+                    total_k += k
+                    total_a += a
+                    total_fa += fa
+                    total_sk += sk_cnt
+                    total_ck += ck_cnt
+                    st = p_agg.get(pid)
+                    if st is None:
+                        p_agg[pid] = [r_cnt, k, de, k2, k3, k4, k5]
+                    else:
+                        st[0] += r_cnt
+                        st[1] += k
+                        st[2] += de
+                        st[3] += k2
+                        st[4] += k3
+                        st[5] += k4
+                        st[6] += k5
+
+        # Halftime loss bonus rows
+        ht_rows = []
+        for lb in lb_buckets:
+            aw, at = ht_all[lb]
+            iw, it = ht_ai[lb]
+            ht_rows.append(
+                {
+                    "lossBonus": lb,
+                    "allWins": aw,
+                    "allTotal": at,
+                    "allPct": round(aw * 100.0 / at, 2) if at else 0.0,
+                    "aiWins": iw,
+                    "aiTotal": it,
+                    "aiPct": round(iw * 100.0 / it, 2) if it else 0.0,
+                }
+            )
+        r14_low_all = ht_rows[0]["allPct"]
+        r14_max_all = ht_rows[-1]["allPct"]
+        r14_low_ai = ht_rows[0]["aiPct"]
+        r14_max_ai = ht_rows[-1]["aiPct"]
+
+        # Map side balance rows
+        map_side_rows = []
+        for mid, ms in map_sides.items():
+            mname = map_names.get(mid, f"Map #{mid}")
+            exp_lbl, is_ct_exp = self._cs2_expected_side(mname)
+            all_pct = round(ms[0] * 100.0 / ms[1], 2) if ms[1] else 50.0
+            all_pis = round(ms[2] * 100.0 / ms[3], 2) if ms[3] else 50.0
+            ai_pct = round(ms[4] * 100.0 / ms[5], 2) if ms[5] else 50.0
+            ai_pis = round(ms[6] * 100.0 / ms[7], 2) if ms[7] else 50.0
+            map_side_rows.append(
+                {
+                    "mapId": mid,
+                    "mapName": mname,
+                    "cs2ExpectedSide": exp_lbl,
+                    "isCs2CtExpected": is_ct_exp,
+                    "tAllPct": all_pct,
+                    "tPistolAllPct": all_pis,
+                    "allRounds": ms[1],
+                    "tAiPct": ai_pct,
+                    "tPistolAiPct": ai_pis,
+                    "aiRounds": ms[5],
+                }
+            )
+        map_side_rows.sort(key=lambda r: -r["tAiPct"])
+
+        # Inverted Youth Aging Curve & Skills > 20
+        skill_keys = [sm["key"] for sm in PLAYER_SKILLS]
+        age_all_acc: dict[int, list[Any]] = {}  # age -> [mech_list, ment_list, over_cnt, tot_cnt, over20_cnt]
+        age_ai_acc: dict[int, list[Any]] = {}
+        total_skills_over_20 = 0
+        top_over_pot: list[dict[str, Any]] = []
+
+        for pid, p_obj in self.players_by_id.items():
+            age = int(p_obj.get("age", 0) or 0)
+            if age <= 0:
+                continue
+            sk = p_obj.get("skills") or {}
+            over20_p = sum(1 for v in sk.values() if float(v or 0.0) > 20.0)
+            total_skills_over_20 += over20_p
+            c = self.player_contract_by_pid.get(pid)
+            p_tid = int(c.get("teamId", 0) or 0) if c else 0
+            is_ai_p = bool(user_tid == 0 or p_tid != user_tid)
+
+            pot = p_obj.get("potential")
+            if isinstance(pot, dict) and "m_Keys" in pot and "m_Values" in pot:
+                pmap = dict(zip(pot["m_Keys"], pot["m_Values"]))
+                mech_d = [float(sk.get(skill_keys[i - 1], 0.0) or 0.0) - float(pmap[i]) for i in range(1, 11) if i in pmap]
+                ment_d = [float(sk.get(skill_keys[i - 1], 0.0) or 0.0) - float(pmap[i]) for i in (11, 12, 13, 14, 15, 17) if i in pmap]
+                all_d = mech_d + ment_d
+                if all_d:
+                    m_mech = sum(mech_d) / len(mech_d) if mech_d else 0.0
+                    m_ment = sum(ment_d) / len(ment_d) if ment_d else 0.0
+                    m_all = sum(all_d) / len(all_d)
+                    for target_map in ([age_all_acc, age_ai_acc] if is_ai_p else [age_all_acc]):
+                        bkt = target_map.setdefault(age, [[], [], 0, 0, 0])
+                        bkt[0].append(m_mech)
+                        bkt[1].append(m_ment)
+                        bkt[3] += 1
+                        if m_all > 0.25:
+                            bkt[2] += 1
+                        bkt[4] += over20_p
+                    if m_all > 0.25:
+                        top_over_pot.append(
+                            {
+                                "playerId": pid,
+                                "name": str(p_obj.get("name", f"Player #{pid}")),
+                                "age": age,
+                                "teamName": self.teams_by_id.get(p_tid, {}).get("name", "Free Agent"),
+                                "avgDiff": round(m_all, 3),
+                                "mechDiff": round(m_mech, 3),
+                                "mentDiff": round(m_ment, 3),
+                            }
+                        )
+            elif over20_p:
+                for target_map in ([age_all_acc, age_ai_acc] if is_ai_p else [age_all_acc]):
+                    bkt = target_map.setdefault(age, [[], [], 0, 0, 0])
+                    bkt[4] += over20_p
+
+        def _build_age_curve(acc: dict[int, list[Any]]) -> list[dict[str, Any]]:
+            min_n = 3 if sum(1 for v in acc.values() if v[3] >= 3) >= 5 else 1
+            out = []
+            for age_k in sorted(acc.keys()):
+                mech_l, ment_l, ov, tot, o20 = acc[age_k]
+                if tot < min_n:
+                    continue
+                out.append(
+                    {
+                        "age": age_k,
+                        "count": tot,
+                        "avgMechDiff": round(sum(mech_l) / len(mech_l), 3) if mech_l else 0.0,
+                        "avgMentDiff": round(sum(ment_l) / len(ment_l), 3) if ment_l else 0.0,
+                        "overPotCount": ov,
+                        "overPotPct": round(ov * 100.0 / tot, 1) if tot else 0.0,
+                        "skillsOver20": o20,
+                    }
+                )
+            return out
+
+        def _age_band_pct(acc: dict[int, list[Any]], ages: tuple[int, ...]) -> float:
+            ov = sum(acc[a][2] for a in ages if a in acc)
+            tot = sum(acc[a][3] for a in ages if a in acc)
+            if tot == 0 and ages == (24,):
+                ov = sum(acc[a][2] for a in (24, 25) if a in acc)
+                tot = sum(acc[a][3] for a in (24, 25) if a in acc)
+            return round(ov * 100.0 / tot, 1) if tot else 0.0
+
+        top_over_pot.sort(key=lambda r: -r["avgDiff"])
+        age_curve_all = _build_age_curve(age_all_acc)
+        age_curve_ai = _build_age_curve(age_ai_acc)
+
+        # Multivariate 18-skill OLS (All & AI-only)
+        skill_ols_all = self._compute_skill_ols(p_agg, self.players_by_id, None, self.player_contract_by_pid)
+        skill_ols_ai = (
+            self._compute_skill_ols(p_agg, self.players_by_id, user_tid, self.player_contract_by_pid)
+            if user_tid
+            else skill_ols_all
+        )
+
+        # Dynamic Weapon DB audit
+        weapons_list = (self.data.get("weapons") or {}).get("weapons", [])
+        weapon_audit = self._audit_weapons_dynamic(weapons_list, custom_db)
+
+        # Staff retirement audit
+        staffers_list = (self.data.get("staffers") or {}).get("staffers", [])
+        staff_set_ret = 0
+        contracted_immortal: list[dict[str, Any]] = []
+        oldest_staff_age = 0
+        for st_obj in staffers_list:
+            age_s = int(st_obj.get("age", 0) or 0)
+            if age_s > oldest_staff_age:
+                oldest_staff_age = age_s
+            if st_obj.get("setForRetirement"):
+                staff_set_ret += 1
+                sid = int(st_obj.get("id", 0) or 0)
+                sc = self.staff_contract_by_sid.get(sid)
+                if sc and sc.get("contractType", 0) == 0:
+                    contracted_immortal.append(
+                        {
+                            "staffId": sid,
+                            "name": str(st_obj.get("name", f"Staff #{sid}")),
+                            "age": age_s,
+                            "teamName": self.teams_by_id.get(int(sc.get("teamId", 0) or 0), {}).get("name", ""),
+                        }
+                    )
+
+        return {
+            "userTeamId": user_tid,
+            "userTeamName": user_team_name,
+            "customDatabase": custom_db,
+            "workshopDatabase": workshop_db,
+            "totalMaps": total_maps,
+            "totalRounds": total_rounds,
+            "totalKills": total_k,
+            "sniperKills": total_sk,
+            "sniperKillPct": round(total_sk * 100.0 / total_k, 2) if total_k else 0.0,
+            "flashAssists": total_fa,
+            "flashAssistPct": round(total_fa * 100.0 / total_k, 2) if total_k else 0.0,
+            "timeoutWins": timeout_wins,
+            "abortedZeroRounds": aborted_zero,
+            "timeoutWinPct": round(timeout_wins * 100.0 / total_rounds, 3) if total_rounds else 0.0,
+            "assistsPerKillPct": round(total_a * 100.0 / total_k, 2) if total_k else 0.0,
+            "clutchesWonPerMap": round(total_clutches / total_maps, 2) if total_maps else 0.0,
+            "clutchKillsPerMap": round(total_ck / total_maps, 2) if total_maps else 0.0,
+            "clutchKillSharePct": round(total_ck * 100.0 / total_k, 2) if total_k else 0.0,
+            "savesPerMap": round(total_saves / total_maps, 2) if total_maps else 0.0,
+            "saveRoundPct": round(total_saves * 100.0 / total_rounds, 2) if total_rounds else 0.0,
+            "fullbuysPerMap": round(total_fullbuys / total_maps, 2) if total_maps else 0.0,
+            "fullbuyTeamRoundPct": round(total_fullbuys * 100.0 / (2 * total_rounds), 2) if total_rounds else 0.0,
+            "halftimeLossBonus": ht_rows,
+            "r14LowLbAllPct": r14_low_all,
+            "r14MaxLbAllPct": r14_max_all,
+            "r14MultAll": round(r14_max_all / r14_low_all, 2) if r14_low_all > 0 else 0.0,
+            "r14LowLbAiPct": r14_low_ai,
+            "r14MaxLbAiPct": r14_max_ai,
+            "r14MultAi": round(r14_max_ai / r14_low_ai, 2) if r14_low_ai > 0 else 0.0,
+            "tPistolAllPct": round(t_pis_all[0] * 100.0 / t_pis_all[1], 2) if t_pis_all[1] else 50.0,
+            "tPistolAllW": t_pis_all[0],
+            "tPistolAllN": t_pis_all[1],
+            "tPistolAiPct": round(t_pis_ai[0] * 100.0 / t_pis_ai[1], 2) if t_pis_ai[1] else 50.0,
+            "tPistolAiW": t_pis_ai[0],
+            "tPistolAiN": t_pis_ai[1],
+            "tGunAllPct": round(t_gun_all[0] * 100.0 / t_gun_all[1], 2) if t_gun_all[1] else 50.0,
+            "tGunAiPct": round(t_gun_ai[0] * 100.0 / t_gun_ai[1], 2) if t_gun_ai[1] else 50.0,
+            "mapSideBalance": map_side_rows,
+            "ageCurveAll": age_curve_all,
+            "ageCurveAi": age_curve_ai,
+            "age17_18OverPotAllPct": _age_band_pct(age_all_acc, (17, 18)),
+            "age17_18OverPotAiPct": _age_band_pct(age_ai_acc, (17, 18)),
+            "age24OverPotAllPct": _age_band_pct(age_all_acc, (24,)),
+            "age24OverPotAiPct": _age_band_pct(age_ai_acc, (24,)),
+            "totalSkillsOver20": total_skills_over_20,
+            "topOverPotential": top_over_pot[:10],
+            "skillOlsAll": skill_ols_all,
+            "skillOlsAi": skill_ols_ai,
+            "weaponAudit": weapon_audit,
+            "staffTotal": len(staffers_list),
+            "staffSetForRetirement": staff_set_ret,
+            "contractedImmortalStaff": contracted_immortal,
+            "oldestStaffAge": oldest_staff_age,
         }
 
     # ------------------------------------------------------------------

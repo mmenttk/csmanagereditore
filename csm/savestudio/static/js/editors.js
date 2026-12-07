@@ -462,7 +462,43 @@ function renderTeamPro() {
   if (!d || !d.team) return;
   const t = d.team;
   const pro = d.pro || {};
-  const catOpts = (pro.sponsorCatalog || []).map((s) => `<option value="${s.id}">${escapeHtml(s.name)} (Rep ${s.reputation} · ${formatMoney(s.fixedMonthlyContribution)}/mo)</option>`).join("");
+  const sponsors = pro.sponsors || [];
+  const cat = pro.sponsorCatalog || [];
+  const bonusTournaments = pro.bonusTournaments || [];
+  const catById = new Map(cat.map((s) => [Number(s.id), s]));
+  const firstCat = cat[0] || { fixedMonthlyContribution: 100000, bonusPayout: 100000 };
+  const catOpts = cat
+    .map(
+      (s) =>
+        `<option value="${s.id}">${escapeHtml(s.name)} (Rep ${s.reputation} · ${formatMoney(s.fixedMonthlyContribution)}/mo · Bonus ${formatMoney(s.bonusPayout)})</option>`
+    )
+    .join("");
+
+  const occupiedBySlot = {};
+  sponsors.forEach((sp) => {
+    const sl = Number(sp.slot || 0);
+    if (sp.accepted && [1, 2, 3].includes(sl) && !occupiedBySlot[sl]) occupiedBySlot[sl] = sp;
+  });
+  const firstFreeSlot = [1, 2, 3].find((s) => !occupiedBySlot[s]);
+  const slotAddOpts = [1, 2, 3]
+    .map((s) => {
+      const occ = occupiedBySlot[s];
+      const lbl = occ ? `Slot ${s} (Replace ${occ.name || `#${occ.id}`})` : `Slot ${s} (Free)`;
+      const sel = firstFreeSlot ? s === firstFreeSlot : s === 1;
+      return `<option value="${s}" ${sel ? "selected" : ""}>${escapeHtml(lbl)}</option>`;
+    })
+    .join("")
+    .concat('<option value="offer">Waiting Offer (Inbox)</option>');
+
+  const btAddOpts =
+    '<option value="0" selected>Auto (Best Upcoming)</option>' +
+    bonusTournaments
+      .map(
+        (bt) =>
+          `<option value="${bt.id}">${escapeHtml(bt.name)}${bt.outdated ? " [Past]" : ""} (Rep ${bt.reputation} · Top ${bt.maxStageParticipants})</option>`
+      )
+      .join("");
+  const curYear = Number(state.summary?.datetime?.year || 2026);
 
   $("tmEditorBody").innerHTML = `
     <div class="card-header">
@@ -476,11 +512,11 @@ function renderTeamPro() {
     </div>
 
     <div class="form-grid" style="margin-bottom:12px;">
-      <div class="field"><label>Balance ($)</label><input id="teBalance" type="number" step="50000" value="${t.teamFinances?.currentBalance || 0}" /></div>
+      <div class="field"><label>Balance ($)</label><input id="teBalance" type="number" min="-2000000000" max="2000000000" step="50000" value="${t.teamFinances?.currentBalance || 0}" /></div>
       <div class="field"><label>Reputation (1-20)</label><input id="teRep" type="number" min="1" max="20" value="${t.reputation || 1}" /></div>
       <div class="field"><label>Hiring Bias</label><select id="teHiringBias">${Object.entries(state.meta?.hiringBias || {}).map(([k, v]) => `<option value="${k}" ${Number(k) === Number(t.owner?.hiringBias) ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></div>
-      <div class="field"><label>Branding (1-10)</label><input id="teBranding" type="number" min="0" max="20" value="${t.branding || 0}" /></div>
-      <div class="field"><label>Academy (1-10)</label><input id="teAcademy" type="number" min="0" max="20" value="${t.academy || 0}" /></div>
+      <div class="field"><label>Branding (0-10)</label><input id="teBranding" type="number" min="0" max="10" value="${t.branding || 0}" /></div>
+      <div class="field"><label>Academy (0-4)</label><input id="teAcademy" type="number" min="0" max="4" value="${t.academy || 0}" /></div>
       <div class="field"><label>Cohesion (0-1)</label><input id="teCohesion" type="number" step="0.05" min="0" max="1" value="${Number(t.teamCohesion?.cohesionFromTraining || 0).toFixed(2)}" /></div>
     </div>
 
@@ -490,28 +526,49 @@ function renderTeamPro() {
     </div>
 
     <div class="subcard">
-      <div class="card-header"><h4 style="margin:0;">Active Sponsors (${(pro.sponsors || []).length})</h4></div>
-      <div class="inline-actions" style="margin-bottom:10px;">
-        <select id="teAddSponsorCat" style="max-width:300px;">${catOpts}</select>
-        <input id="teAddSponsorMonthly" type="number" step="5000" value="100000" style="width:130px;" title="Monthly $" />
-        <button id="btnTeAddSponsor" class="btn btn-sm btn-ok">+ Add Sponsor</button>
+      <div class="card-header"><h4 style="margin:0;">Active Sponsors (${sponsors.length} total · ${Object.keys(occupiedBySlot).length}/3 active slots)</h4></div>
+      <div class="form-grid" style="margin-bottom:10px;">
+        <div class="field"><label>Catalog Sponsor</label><select id="teAddSponsorCat">${catOpts}</select></div>
+        <div class="field"><label>Target Slot</label><select id="teAddSponsorSlot">${slotAddOpts}</select></div>
+        <div class="field"><label>Bonus Tournament</label><select id="teAddSponsorBtid">${btAddOpts}</select></div>
+        <div class="field"><label>Monthly ($)</label><input id="teAddSponsorMonthly" type="number" min="0" max="2000000000" step="5000" value="${firstCat.fixedMonthlyContribution ?? 100000}" /></div>
+        <div class="field"><label>Bonus ($)</label><input id="teAddSponsorBonus" type="number" min="0" max="2000000000" step="10000" value="${firstCat.bonusPayout ?? 100000}" /></div>
+        <div class="field"><label>End Month (1-12)</label><input id="teAddSponsorEndMo" type="number" min="1" max="12" value="6" /></div>
+        <div class="field"><label>End Year</label><input id="teAddSponsorEndYr" type="number" min="2020" max="2150" value="${curYear + 1}" /></div>
+        <div class="field" style="justify-content:flex-end;"><button id="btnTeAddSponsor" class="btn btn-sm btn-ok">+ Add Sponsor</button></div>
       </div>
-      <div class="table-wrap" style="max-height:220px;"><table>
-        <thead><tr><th>Sponsor</th><th>Monthly</th><th>Bonus</th><th>Req Pos</th><th>Ends</th><th>Action</th></tr></thead>
-        <tbody>${(pro.sponsors || [])
-          .map(
-            (sp, idx) => `<tr>
-            <td><strong>${escapeHtml(sp.name)}</strong> <span class="muted">(Rep ${sp.reputation})</span></td>
+      <div class="table-wrap" style="max-height:240px;"><table>
+        <thead><tr><th>Slot</th><th>Sponsor</th><th>Bonus Tournament</th><th>Monthly</th><th>Bonus</th><th>Req Pos</th><th>Ends</th><th>Action</th></tr></thead>
+        <tbody>${sponsors
+          .map((sp, idx) => {
+            const slotBadge = sp.accepted
+              ? `<span class="pill pill-ok">Slot ${sp.slot || "-"}</span>`
+              : '<span class="pill pill-warn">Offer</span>';
+            const btBadge =
+              sp._bonusTournamentValid === false || sp._dealLengthValid === false
+                ? ' <span class="pill pill-bad">Invalid</span>'
+                : "";
+            return `<tr>
+            <td>${slotBadge}</td>
+            <td><strong>${escapeHtml(sp.name)}</strong> <span class="muted">(Rep ${sp.reputation})</span>${btBadge}</td>
+            <td>${escapeHtml(sp._bonusTournamentName || `#${sp.bonusTournamentId || 0}`)}</td>
             <td class="mono">${formatMoney(sp.fixedMonthlyContribution)}/mo</td>
             <td class="mono">${formatMoney(sp.bonusPayout)}</td>
             <td class="mono">Top ${sp.bonusPositionRequirement}</td>
             <td class="mono muted">${formatDateObj(sp.dealLength)}</td>
             <td><button class="btn btn-sm btn-bad te-del-sp" data-idx="${idx}">Remove</button></td>
-          </tr>`
-          )
-          .join("") || `<tr><td colspan="6" class="muted">No active sponsors.</td></tr>`}</tbody>
+          </tr>`;
+          })
+          .join("") || `<tr><td colspan="8" class="muted">No active sponsors.</td></tr>`}</tbody>
       </table></div>
     </div>`;
+
+  $("teAddSponsorCat").addEventListener("change", () => {
+    const c = catById.get(Number($("teAddSponsorCat").value || 0));
+    if (!c) return;
+    $("teAddSponsorMonthly").value = String(c.fixedMonthlyContribution ?? 100000);
+    $("teAddSponsorBonus").value = String(c.bonusPayout ?? 100000);
+  });
 
   $("btnTmHealSquad").addEventListener("click", async () => {
     try {
@@ -531,11 +588,11 @@ function renderTeamPro() {
         method: "PUT",
         body: JSON.stringify({
           team: {
-            reputation: Number($("teRep").value),
-            branding: Number($("teBranding").value),
-            academy: Number($("teAcademy").value),
+            reputation: Math.max(1, Math.min(20, Number($("teRep").value || 1))),
+            branding: Math.max(0, Math.min(10, Number($("teBranding").value || 0))),
+            academy: Math.max(0, Math.min(4, Number($("teAcademy").value || 0))),
             owner: { hiringBias: Number($("teHiringBias").value) },
-            teamFinances: { currentBalance: Number($("teBalance").value) },
+            teamFinances: { currentBalance: Math.max(-2000000000, Math.min(2000000000, Math.round(Number($("teBalance").value || 0)))) },
             teamCohesion: { cohesionFromTraining: Number($("teCohesion").value) },
           },
         }),
@@ -551,13 +608,24 @@ function renderTeamPro() {
   });
 
   $("btnTeAddSponsor").addEventListener("click", async () => {
+    const slotSel = $("teAddSponsorSlot").value;
+    const isOffer = slotSel === "offer";
+    const reqSlot = isOffer ? 0 : Number(slotSel || 1);
+    const replaceSlot = !isOffer && Boolean(occupiedBySlot[reqSlot]);
     try {
       state.selectedTeam = await api(`/api/studio/team/${t.id}/sponsor`, {
         method: "POST",
         body: JSON.stringify({
           mode: "add",
           sponsorId: Number($("teAddSponsorCat").value),
-          fixedMonthlyContribution: Number($("teAddSponsorMonthly").value),
+          accepted: !isOffer,
+          slot: reqSlot,
+          replaceSlot,
+          bonusTournamentId: Number($("teAddSponsorBtid").value || 0),
+          fixedMonthlyContribution: Number($("teAddSponsorMonthly").value || 0),
+          bonusPayout: Number($("teAddSponsorBonus").value || 0),
+          endMonth: Number($("teAddSponsorEndMo").value || 6),
+          endYear: Number($("teAddSponsorEndYr").value || curYear + 1),
         }),
       });
       toast("Sponsor added to club", "ok");
