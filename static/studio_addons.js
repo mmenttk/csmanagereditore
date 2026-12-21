@@ -56,6 +56,7 @@ function studioResetLazyCaches() {
   studioState.growthData = null;
   studioState.marketRadar = null;
   studioState.weaponsData = null;
+  window.studioResetPosterCache?.();
 }
 
 async function studioOnTabActivated(tabName) {
@@ -77,6 +78,8 @@ async function studioOnTabActivated(tabName) {
       if (!studioState.marketRadar) await studioLoadMarketRadar();
     } else if (studioState.activeStSubtab === "stWeapons") {
       if (!studioState.weaponsData) await studioLoadWeaponsLab();
+    } else if (studioState.activeStSubtab === "stTop20Poster") {
+      await window.studioLoadTop20Poster?.();
     }
   }
 }
@@ -844,6 +847,114 @@ async function studioRunTop20Action(year, mode, votePlayerId = 0, outputEl = nul
     toast(msg, "ok");
   } catch (err) {
     toast(`Top 20 update failed: ${err.message}`, "err");
+  }
+}
+
+async function studioRunRating2Convert(dryRun) {
+  if (!studioHasSaveLoaded()) return toast("Load a save file first.", "err");
+  const mode = $("statsRating2Mode")?.value || "cs2";
+  const scope = $("statsRating2Scope")?.value || "all";
+  const yearVal = scope === "selected" ? Number($("statsFilterYear")?.value || 0) : 0;
+  const year = yearVal > 0 ? yearVal : null;
+  const box = $("statsRating2Preview");
+
+  try {
+    const pre = await api("/api/studio/ratings/convert-r2", {
+      method: "POST",
+      body: JSON.stringify({ mode, year, dryRun: true }),
+    });
+    if (!pre.rowsConverted) {
+      if (box) {
+        box.style.display = "block";
+        box.innerHTML = `<div class="verdict-banner">No matching <code>playerCareerStats</code> rows with rounds &gt; 0 were found${year ? ` for ${year}` : ""}.</div>`;
+      }
+      return toast("No career stat rows to convert.", "info");
+    }
+
+    const modeLabel = mode === "cs2" ? "CS2 Rating 2.0 (-0.06)" : "CS:GO Rating 2.0";
+    const scopeLabel = year ? `Season ${year}` : "All Seasons";
+
+    const renderR2Box = (res, applied) => {
+      if (!box) return;
+      const topRows = (res.top10New || [])
+        .slice(0, 8)
+        .map(
+          (r, i) => `
+          <tr>
+            <td class="muted">${i + 1}</td>
+            <td><strong>${escapeHtml(r.name)}</strong></td>
+            <td class="muted">${escapeHtml(r.teamName)}</td>
+            <td class="mono">${r.matches}</td>
+            <td class="mono">${Number(r.oldRating || 0).toFixed(3)}</td>
+            <td class="mono"><strong>${Number(r.newRating || 0).toFixed(3)}</strong></td>
+            <td class="mono">${studioFmtDelta(r.delta, 3)}</td>
+            <td class="mono">${Number(r.kastEst || 0).toFixed(1)}% / ${Number(r.impact || 0).toFixed(2)}</td>
+          </tr>`
+        )
+        .join("");
+
+      const gainers = (res.biggestGainers || [])
+        .map((r) => `<span class="pill pill-ok">${escapeHtml(r.name)} (${r.oldRating.toFixed(2)}&rarr;${r.newRating.toFixed(2)}, ${r.delta >= 0 ? "+" : ""}${r.delta.toFixed(3)})</span>`)
+        .join(" ");
+      const fallers = (res.biggestFallers || [])
+        .map((r) => `<span class="pill pill-warn">${escapeHtml(r.name)} (${r.oldRating.toFixed(2)}&rarr;${r.newRating.toFixed(2)}, ${r.delta >= 0 ? "+" : ""}${r.delta.toFixed(3)})</span>`)
+        .join(" ");
+
+      box.style.display = "block";
+      box.innerHTML = `
+        <div class="verdict-banner ${applied ? "ok" : ""}" style="margin-bottom:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <div>
+              <strong>${applied ? "Converted Save to" : "Dry-Run Preview:"} ${escapeHtml(modeLabel)} (${escapeHtml(scopeLabel)})</strong>
+              &mdash; ${res.rowsConverted} career rows / ${res.playersAffected} players
+              &bull; Avg Rating: <strong>${Number(res.avgOldRating || 0).toFixed(3)}</strong> &rarr; <strong>${Number(res.avgNewRating || 0).toFixed(3)}</strong> (${studioFmtDelta(res.avgDelta, 3)})
+            </div>
+            <button type="button" class="btn btn-sm" id="btnStatsR2Close">Close</button>
+          </div>
+          <div class="muted" style="font-size:11px; margin-top:4px;">Formula: <code>${escapeHtml(res.formula || "")}</code>${applied ? " &bull; Tip: You can also re-run <strong>Recalculate Top 20</strong> or <strong>Batch Apply Fair Awards</strong> if you want awards/Top 20 synced to the new Rating 2.0." : ""}</div>
+        </div>
+        ${
+          topRows
+            ? `<div class="table-wrap" style="max-height:240px; margin-bottom:8px;"><table>
+                <thead><tr><th>#</th><th>Player</th><th>Team</th><th>M</th><th>Old R</th><th>New R2.0</th><th>Delta</th><th>Est. KAST / Impact</th></tr></thead>
+                <tbody>${topRows}</tbody>
+              </table></div>`
+            : ""
+        }
+        <div style="display:flex; flex-direction:column; gap:4px; font-size:12px;">
+          <div><strong>Biggest Gainers:</strong> ${gainers || "—"}</div>
+          <div><strong>Biggest Fallers:</strong> ${fallers || "—"}</div>
+        </div>
+      `;
+      $("btnStatsR2Close")?.addEventListener("click", () => {
+        box.style.display = "none";
+      });
+    };
+
+    if (dryRun) {
+      renderR2Box(pre, false);
+      return toast(`Previewed ${modeLabel}: ${pre.rowsConverted} rows (${pre.playersAffected} players)`, "info");
+    }
+
+    const msg = `Convert ${pre.rowsConverted} career stat row(s) (${pre.playersAffected} players) in ${scopeLabel} to ${modeLabel}?\n\nAvg rating: ${pre.avgOldRating.toFixed(3)} -> ${pre.avgNewRating.toFixed(3)} (${pre.avgDelta >= 0 ? "+" : ""}${pre.avgDelta.toFixed(3)})\n\nAn Undo Snapshot will be saved automatically before applying.\n(Note: Re-converting or switching CS:GO <-> CS2 reads raw K/A/D/Dmg/Rounds so it is 100% idempotent and never double-subtracts -0.06.)`;
+    if (!confirm(msg)) return;
+
+    const res = await api("/api/studio/ratings/convert-r2", {
+      method: "POST",
+      body: JSON.stringify({ mode, year, dryRun: false }),
+    });
+    renderR2Box(res, true);
+    await refreshSummaryOnly();
+    state.statsData = null;
+    if (typeof loadStatsOverview === "function") {
+      await loadStatsOverview();
+    }
+    if (state.activeTab === "tournaments") {
+      await studioLoadTournaments();
+    }
+    toast(`Converted ${res.rowsConverted} rows (${res.playersAffected} players) to ${modeLabel}`, "ok");
+  } catch (err) {
+    toast(`Rating 2.0 convert failed: ${err.message}`, "err");
   }
 }
 
@@ -1884,6 +1995,16 @@ function studioInit() {
 
   $("btnRunSaveDiff")?.addEventListener("click", () => studioRunSaveDiff());
 
+  // Stats Rating 2.0 Converter controls
+  if ($("btnStatsR2Preview") && !$("btnStatsR2Preview").dataset.bound) {
+    $("btnStatsR2Preview").dataset.bound = "1";
+    $("btnStatsR2Preview").addEventListener("click", () => studioRunRating2Convert(true));
+  }
+  if ($("btnStatsR2Apply") && !$("btnStatsR2Apply").dataset.bound) {
+    $("btnStatsR2Apply").dataset.bound = "1";
+    $("btnStatsR2Apply").addEventListener("click", () => studioRunRating2Convert(false));
+  }
+
   // Tournaments Hub controls
   $("tmSearchInput")?.addEventListener("input", () => studioRenderTournamentsList());
   $("tmMismatchOnly")?.addEventListener("change", () => studioRenderTournamentsList());
@@ -2061,6 +2182,8 @@ function studioInit() {
       toast(`Weapon save failed: ${err.message}`, "err");
     }
   });
+  // Top 20 Poster Studio
+  window.studioInitTop20Poster?.();
 }
 
 window.studioInit = studioInit;

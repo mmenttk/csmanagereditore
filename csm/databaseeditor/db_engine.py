@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import gamedata as gd
+import cs2_weapons_converter as cwc
 
 
 # 7 reference years whose Jan 1 covers Mon..Sun (2029=Mon..2034=Sun, 2028=Leap Sat)
@@ -69,6 +70,61 @@ DEV_GAMEBALANCE_BASELINE = {
     "merchContributionTier16": 66000, "merchContributionTier17": 88000, "merchContributionTier18": 110000,
     "merchContributionTier19": 135000, "merchContributionTier20": 160000,
 }
+
+
+def _default_player_mood() -> dict[str, Any]:
+    return {
+        "moodFromTournamentReputation": 0.0,
+        "moodFromBurnout": 0.0,
+        "moodFromRelationships": 0.0,
+        "moodFromDialog": 0.0,
+        "moodFromPersonality": 0.0,
+        "moodFromPracticeDialog": 0.0,
+        "moodsFromMatches": [],
+        "moodsFromTournaments": [],
+    }
+
+
+def _default_player_burnout() -> dict[str, Any]:
+    return {
+        "burnoutFromPractice": 0.0,
+        "burnoutFromMatches": 0.0,
+    }
+
+
+def _default_training_report() -> dict[str, Any]:
+    return {
+        "skillsStart": {"m_Keys": [], "m_Values": []},
+        "skillsEnd": {"m_Keys": [], "m_Values": []},
+        "totalTrainingRating": {"m_Keys": [], "m_Values": []},
+        "restSessions": 0,
+        "teamCohesionSessions": 0,
+        "mapPoolSessions": 0,
+        "mentalSessions": 0,
+        "mechanicsSessions": 0,
+        "weeksInReport": 0,
+        "missingStaffRoles": [],
+        "languageProgresses": [],
+        "skillsProgresses": [],
+    }
+
+
+def _normalize_map_opinions(raw_ops: Any, existing_ops: Any = None) -> list[dict[str, Any]]:
+    """Return an 8-element sorted mapOpinions list covering mapId 1..8 (required by MapTactic)."""
+    op_map: dict[int, bool] = {}
+    if isinstance(existing_ops, list):
+        for item in existing_ops:
+            if isinstance(item, dict):
+                mid = _safe_int(item.get("mapId"))
+                if 1 <= mid <= 8:
+                    op_map[mid] = bool(item.get("like", True))
+    if isinstance(raw_ops, list):
+        for item in raw_ops:
+            if isinstance(item, dict):
+                mid = _safe_int(item.get("mapId"))
+                if 1 <= mid <= 8:
+                    op_map[mid] = bool(item.get("like", True))
+    return [{"mapId": mid, "like": op_map.get(mid, True)} for mid in range(1, 9)]
 
 
 def _balance_param_groups(gb: dict[str, Any]) -> list[dict[str, Any]]:
@@ -923,7 +979,21 @@ class DatabaseWorkspace:
         for k in ["nation", "reputation", "professionalStatus", "financialStrength",
                   "coffeeMachine", "cable", "ventilation", "recreation", "branding", "academy", "academyFocus"]:
             if k in patch:
-                team[k] = _safe_int(patch[k], _safe_int(team.get(k)))
+                val = _safe_int(patch[k], _safe_int(team.get(k)))
+                if k in ("coffeeMachine", "cable", "ventilation", "recreation", "academy"):
+                    val = max(0, min(4, val))
+                elif k == "branding":
+                    val = max(0, min(9, val))
+                elif k == "academyFocus":
+                    val = max(0, min(2, val))
+                elif k == "financialStrength":
+                    val = max(0, min(20, val))
+                team[k] = val
+        if "colorData" in patch and isinstance(patch["colorData"], dict):
+            cd = team.setdefault("colorData", {"r": 0.15, "g": 0.45, "b": 0.85})
+            for c_ch in ("r", "g", "b"):
+                if c_ch in patch["colorData"]:
+                    cd[c_ch] = round(max(0.0, min(1.0, _safe_float(patch["colorData"][c_ch], _safe_float(cd.get(c_ch), 0.0)))), 4)
         if "owner" in patch and isinstance(patch["owner"], dict):
             owner = team.setdefault("owner", {"name": "Owner", "hiringBias": 7, "dialogCountdown": 0})
             if "name" in patch["owner"]:
@@ -997,7 +1067,7 @@ class DatabaseWorkspace:
                 "travelCosts": 0, "participationFees": 0, "prizeMoney": 0, "sponsorBonus": 0,
                 "buyoutAndSignOnExpenses": 0, "facilitiesUpgradeExpenses": 0, "buyoutIncome": 0,
             },
-            "financialStrength": _safe_int(payload.get("financialStrength"), 0),
+            "financialStrength": max(0, min(20, _safe_int(payload.get("financialStrength"), 0))),
             "rankingPoints": [{
                 "type": 3, "tournamentTemplate": 0, "opponentTeamId": 0,
                 "prizeMoney": 0, "tournamentPlacement": 0, "venue": 0,
@@ -1011,27 +1081,32 @@ class DatabaseWorkspace:
                 "cohesionFromDilemmas": 0.0, "cohesionFromIgl": 0.0, "mainLanguage": lang,
             },
             "logo": str(payload.get("logo") or name),
-            "colorData": {"r": 0.15, "g": 0.45, "b": 0.85},
+            "colorData": {
+                "r": round(max(0.0, min(1.0, _safe_float((payload.get("colorData") or {}).get("r"), 0.15))), 4),
+                "g": round(max(0.0, min(1.0, _safe_float((payload.get("colorData") or {}).get("g"), 0.45))), 4),
+                "b": round(max(0.0, min(1.0, _safe_float((payload.get("colorData") or {}).get("b"), 0.85))), 4),
+            },
             "jobSecurity": {
                 "securityFromLeague": 0.0, "securityFromChampionship": 0.0, "securityFromRanking": 0.0,
                 "securityFromBudget": 0.0, "securityFromLongevity": 0.0, "securityFromSquad": 0.0,
                 "securityFromPreviousSeason": 0.0,
             },
             "reputationProgress": 0.0,
-            "travellingDays": 0,
+            "travellingDays": [],
             "sponsors": [],
-            "coffeeMachine": _safe_int(payload.get("coffeeMachine"), 2),
-            "cable": _safe_int(payload.get("cable"), 2),
-            "ventilation": _safe_int(payload.get("ventilation"), 2),
-            "recreation": _safe_int(payload.get("recreation"), 2),
-            "branding": _safe_int(payload.get("branding"), 3),
-            "academy": _safe_int(payload.get("academy"), 1),
-            "academyFocus": _safe_int(payload.get("academyFocus"), 0),
+            "coffeeMachine": max(0, min(4, _safe_int(payload.get("coffeeMachine"), 2))),
+            "cable": max(0, min(4, _safe_int(payload.get("cable"), 2))),
+            "ventilation": max(0, min(4, _safe_int(payload.get("ventilation"), 2))),
+            "recreation": max(0, min(4, _safe_int(payload.get("recreation"), 2))),
+            "branding": max(0, min(9, _safe_int(payload.get("branding"), 3))),
+            "academy": max(0, min(4, _safe_int(payload.get("academy"), 1))),
+            "academyFocus": max(0, min(2, _safe_int(payload.get("academyFocus"), 0))),
             "academyPlayers": [], "facilityProgresses": [], "personInterests": [],
-            "playerDilemmas": [], "trainingReport": [], "trophies": [],
+            "playerDilemmas": [], "trainingReport": _default_training_report(), "trophies": [],
             "tournamentTrackers": [], "rankingHistory": [], "mapStats": [],
             "recentSigningsScore": 0.0, "recentBuyoutMoneySpent": 0,
             "seasonStartPosition": 0, "seasonStartReputation": rep, "playbooks": [],
+            "trophyHistories": [],
         }
         teams.append(new_team)
         self.dirty_db = True
@@ -1207,18 +1282,7 @@ class DatabaseWorkspace:
                 for pos_id in range(9)
             ]
         if "mapOpinions" in patch and isinstance(patch["mapOpinions"], list):
-            cleaned_ops: list[dict[str, Any]] = []
-            seen_maps: set[int] = set()
-            for item in patch["mapOpinions"]:
-                if not isinstance(item, dict):
-                    continue
-                mid = _safe_int(item.get("mapId"))
-                if mid not in gd.MAP_NAMES or mid in seen_maps:
-                    continue
-                seen_maps.add(mid)
-                cleaned_ops.append({"mapId": mid, "like": bool(item.get("like", True))})
-            cleaned_ops.sort(key=lambda m: m["mapId"])
-            pl["mapOpinions"] = cleaned_ops
+            pl["mapOpinions"] = _normalize_map_opinions(patch["mapOpinions"], pl.get("mapOpinions"))
         if "portrait" in patch and isinstance(patch["portrait"], dict):
             pt = pl.setdefault("portrait", {})
             for pf in gd.PORTRAIT_FIELDS:
@@ -1396,13 +1460,13 @@ class DatabaseWorkspace:
             "skills": skills,
             "mapPositionAttributes": [{"positionType": i, "roleComfort": 7, "progress": 0.0} for i in range(9)],
             "mapOpinions": [{"mapId": mid, "like": True} for mid in range(1, 9)],
-            "mood": {"base": 0.0, "happinessFromPlaying": 0.0, "happinessFromResults": 0.0, "happinessFromTeamStatus": 0.0, "happinessFromTeamTraining": 0.0, "happinessFromCoaching": 0.0, "happinessFromClubAtmosphere": 0.0, "happinessFromRecentWins": 0.0, "happinessFromTournamentOutcome": 0.0},
+            "mood": _default_player_mood(),
             "personality": {
                 "quietPassion": 10, "kindMean": 8, "loyalMercenary": 8, "contentAmbition": 14,
                 "stressproneResillient": 14, "desireToIgl": 18 if preset == "igl" else 5,
                 "desireToAwp": 18 if preset == "awper" else 4,
             },
-            "burnout": 0.0, "longevity": 10, "dialogCooldown": 0, "preliminaryDialogCooldown": 0,
+            "burnout": _default_player_burnout(), "longevity": 10, "dialogCooldown": 0, "preliminaryDialogCooldown": 0,
             "temporaryStandIn": False, "dontReplaceOnRetire": False, "academyPlayer": False,
             "skillOffset": 0.0, "dialogStage": 0, "dialogConsideration": 0, "dialogKey": "",
             "practiceRatings": [], "useStartingPotential": use_custom_pot, "startingPotential": custom_pot_val,
@@ -2589,6 +2653,116 @@ class DatabaseWorkspace:
                         pl["startingPotential"] = max(50, min(275, sp if sp > 0 else 180))
                         fixes_applied += 1
 
+            # 5a. Player mapOpinions must cover all mapIds 1..8 (missing maps crash MapTactic.CalculateKnowledgeFromPlayers)
+            raw_ops = pl.get("mapOpinions")
+            op_mids = [_safe_int(m.get("mapId")) for m in (raw_ops or []) if isinstance(m, dict)]
+            missing_mids = [mid for mid in range(1, 9) if mid not in op_mids]
+            bad_mids = [mid for mid in op_mids if mid < 1 or mid > 8]
+            dup_mids = len(op_mids) != len(set(op_mids))
+            if not isinstance(raw_ops, list) or missing_mids or bad_mids or dup_mids:
+                issues.append({
+                    "severity": "error",
+                    "category": "Missing/Invalid Map Opinions (Crash)",
+                    "detail": f"Player #{pl.get('id')} '{pl.get('name')}' has invalid mapOpinions (missing={missing_mids}, bad={bad_mids}, dup={dup_mids}) — crashes New Career!",
+                })
+                if auto_fix:
+                    pl["mapOpinions"] = _normalize_map_opinions(raw_ops)
+                    fixes_applied += 1
+
+            # 5b. Player mapPositionAttributes must cover positionType 0..8
+            raw_mpa = pl.get("mapPositionAttributes")
+            mpa_map = {
+                _safe_int(m.get("positionType")): m
+                for m in (raw_mpa or [])
+                if isinstance(m, dict) and 0 <= _safe_int(m.get("positionType"), -1) <= 8
+            }
+            if not isinstance(raw_mpa, list) or len(mpa_map) < 9:
+                issues.append({
+                    "severity": "error",
+                    "category": "Missing Role Comforts (Crash)",
+                    "detail": f"Player #{pl.get('id')} '{pl.get('name')}' is missing position comfort entries ({len(mpa_map)}/9).",
+                })
+                if auto_fix:
+                    pl["mapPositionAttributes"] = [
+                        {
+                            "positionType": pos_id,
+                            "roleComfort": max(1, min(10, _safe_int((mpa_map.get(pos_id) or {}).get("roleComfort"), 5))),
+                            "progress": max(0.0, min(100.0, _safe_float((mpa_map.get(pos_id) or {}).get("progress"), 0.0))),
+                        }
+                        for pos_id in range(9)
+                    ]
+                    fixes_applied += 1
+
+            # 5c. Player mood & burnout schemas
+            bo = pl.get("burnout")
+            md = pl.get("mood")
+            bo_ok = isinstance(bo, dict) and "burnoutFromPractice" in bo and "burnoutFromMatches" in bo
+            md_ok = isinstance(md, dict) and "moodFromTournamentReputation" in md and "moodsFromMatches" in md
+            if not bo_ok or not md_ok:
+                issues.append({
+                    "severity": "error",
+                    "category": "Corrupt Player Mood/Burnout",
+                    "detail": f"Player #{pl.get('id')} '{pl.get('name')}' has malformed burnout/mood struct.",
+                })
+                if auto_fix:
+                    if not bo_ok:
+                        pl["burnout"] = _default_player_burnout()
+                    if not md_ok:
+                        pl["mood"] = _default_player_mood()
+                    fixes_applied += 1
+
+        # 6. Team schema integrity (travellingDays list, trainingReport dict, rankingPoints, facility bounds)
+        for tm in teams:
+            tid = _safe_int(tm.get("id"))
+            tname = tm.get("name") or f"Team #{tid}"
+            if not isinstance(tm.get("travellingDays"), list):
+                issues.append({"severity": "error", "category": "Team Schema", "detail": f"{tname} has non-list travellingDays."})
+                if auto_fix:
+                    tm["travellingDays"] = []
+                    fixes_applied += 1
+            if not isinstance(tm.get("trainingReport"), dict):
+                issues.append({"severity": "error", "category": "Team Schema", "detail": f"{tname} has non-dict trainingReport."})
+                if auto_fix:
+                    tm["trainingReport"] = _default_training_report()
+                    fixes_applied += 1
+            if not isinstance(tm.get("trophyHistories"), list):
+                if auto_fix:
+                    tm["trophyHistories"] = []
+                    fixes_applied += 1
+            if not (tm.get("rankingPoints") or []):
+                issues.append({"severity": "warn", "category": "Empty Ranking Points", "detail": f"{tname} (#{tid}) has empty rankingPoints list."})
+                if auto_fix:
+                    tm["rankingPoints"] = [{
+                        "type": 3, "tournamentTemplate": 0, "opponentTeamId": 0,
+                        "prizeMoney": 0, "tournamentPlacement": 0, "venue": 0,
+                        "dateGranted": {"hour": 0, "day": 1, "month": 1, "year": 2026},
+                        "originalPoints": 0, "currentPoints": 0, "currentRelevance": 1.0,
+                        "startingPoints": True, "win": False,
+                    }]
+                    fixes_applied += 1
+            for fkey, fmeta in gd.FACILITY_LIMITS.items():
+                fval = _safe_int(tm.get(fkey), 0)
+                if fval < fmeta["min"] or fval > fmeta["max"]:
+                    issues.append({"severity": "warn", "category": "Facility Out of Range", "detail": f"{tname} has {fkey}={fval} outside {fmeta['min']}..{fmeta['max']}."})
+                    if auto_fix:
+                        tm[fkey] = max(fmeta["min"], min(fmeta["max"], fval))
+                        fixes_applied += 1
+
+        # 7. Orphan playerRelationships
+        rels = self.db.get("playerRelationships") or []
+        kept_rels = []
+        for rel in rels:
+            p1 = _safe_int(rel.get("player1Id"))
+            p2 = _safe_int(rel.get("player2Id"))
+            if p1 not in p_ids or p2 not in p_ids or p1 == p2:
+                issues.append({"severity": "error", "category": "Orphan Relationship", "detail": f"Relationship {p1} <-> {p2} references missing or identical player."})
+                if auto_fix:
+                    fixes_applied += 1
+                    continue
+            kept_rels.append(rel)
+        if auto_fix:
+            self.db["playerRelationships"] = kept_rels
+
         if auto_fix and fixes_applied:
             self.dirty_db = True
 
@@ -3025,23 +3199,18 @@ class DatabaseWorkspace:
             rof_int = max(0.02, _safe_float(w.get("shotInterval"), 0.1))
             price = _safe_int(w.get("price"), 0)
             acc = _safe_float(w.get("accuracy"), 1.0)
-            drop = _safe_float(w.get("damageDropOffPerUnitOfDistance"), 0.002)
             ammo = _safe_int(w.get("ammo"), 1)
             wtype = _safe_int(w.get("type"), 0)
             avail = _safe_int(w.get("availability"), 2)
 
-            rpm = 60.0 / rof_int
-            armored_body = dmg * armor_m
-            raw_dps = dmg / rof_int
-            armored_dps = armored_body / rof_int
-            stk_armor = max(1, math.ceil(100.0 / max(1.0, armored_body)))
-            ttk_ms = round((stk_armor - 1) * rof_int * 1000.0)
-            intended_hs_armor = dmg * armor_m * hs_m
-            # Weapon::CalculateDamage() overwrites dmg = weapon.damage * armorMultiplier when armored/helmeted
-            engine_armored_hs = armored_body
-            unarmored_hs = dmg * hs_m
-            dmg_30u = dmg * max(0.2, 1.0 - drop * 30.0) * armor_m
-            eff_per_1k = (armored_dps * (acc / 25.0)) / max(0.3, price / 1000.0)
+            m = cwc.calc_weapon_engine_metrics(w, skill=16.0)
+            flags: list[str] = []
+            if m["movingAccuracyPenalty"] * 1.1 >= 1.0:
+                flags.append("Zero-Hit Move")
+            if m["scoreAfter1st28u"] < 1.0:
+                flags.append("Shot#2 Stall @28u")
+            if wtype == 3 and acc < 42.0:
+                flags.append("Short Sniper Hold")
 
             analyzed.append({
                 "id": _safe_int(w.get("id")),
@@ -3057,20 +3226,29 @@ class DatabaseWorkspace:
                 "hsMultiplier": round(hs_m, 3),
                 "accuracy": round(acc, 2),
                 "shotInterval": round(rof_int, 4),
-                "rpm": round(rpm, 0),
-                "armoredBodyDmg": round(armored_body, 1),
-                "rawDps": round(raw_dps, 1),
-                "armoredDps": round(armored_dps, 1),
-                "stkArmor": stk_armor,
-                "ttkArmorMs": ttk_ms,
-                "intendedHsArmorDmg": round(intended_hs_armor, 1),
-                "engineArmoredHsDmg": round(engine_armored_hs, 1),
-                "unarmoredHsDmg": round(unarmored_hs, 1),
-                "dmgAt30uArmor": round(dmg_30u, 1),
-                "valueIndex": round(eff_per_1k, 1),
+                "rpm": m["rpm"],
+                "armoredBodyDmg": m["armoredBodyDmg"],
+                "armoredHsDmg": m["armoredHsDmg"],
+                "unarmoredHsDmg": m["unarmoredHsDmg"],
+                "dmgAt30uArmor": m["dmgAt30uArmor"],
+                "rawDps": m["rawDps"],
+                "armoredDps": m["armoredDps"],
+                "stkArmor": m["stkArmor"],
+                "ttkArmorMs": m["ttkArmorMs"],
+                "valueIndex": m["valueIndex"],
+                "idealHoldDist": m["idealHoldDist"],
+                "hit15uPct": m["hit15uPct"],
+                "hit28uPct": m["hit28uPct"],
+                "scoreAfter1st28u": m["scoreAfter1st28u"],
+                "moveHitMult": m["moveHitMult"],
+                "movingAccuracyPenalty": m["movingAccuracyPenalty"],
+                "recoilIncreasePerShot": m["recoilIncreasePerShot"],
+                "recoilResetTime": m["recoilResetTime"],
+                "damageDropOffPerUnitOfDistance": m["damageDropOffPerUnitOfDistance"],
                 "killReward": _safe_int(w.get("killReward"), 300),
                 "ammo": ammo,
-                "flags": [],
+                "reloadTime": _safe_int(w.get("reloadTime"), 2),
+                "flags": flags,
             })
 
         # Compute z-scores & outlier flags within each Weapon Type
@@ -3091,7 +3269,7 @@ class DatabaseWorkspace:
                 g["typeZScore"] = round((z_d + z_v) * 0.5, 2)
                 if g["stkArmor"] == 1 and g["price"] <= 2000:
                     g["flags"].append("1-Shot Bargain")
-                if g["damage"] * g["hsMultiplier"] < 100 and wt in (0, 2):
+                if g["armoredHsDmg"] < 100 and wt in (0, 2):
                     g["flags"].append("Weak HS (<100)")
                 if g["typeZScore"] >= 1.2:
                     g["flags"].append("OP Outlier")
@@ -3125,6 +3303,7 @@ class DatabaseWorkspace:
             "path": self.weapons_path,
             "dirty": self.dirty_weapons,
             "weapons": copy.deepcopy(weapons),
+            "presets": copy.deepcopy(cwc.WEAPON_PRESETS),
             "analysis": {
                 "rows": analyzed,
                 "sideSummary": side_summary,
@@ -3141,8 +3320,15 @@ class DatabaseWorkspace:
         w = next((x for x in weapons if _safe_int(x.get("id")) == weapon_id), None)
         if not w:
             raise ValueError(f"Weapon {weapon_id} not found.")
-        int_fields = ["type", "damage", "price", "ammo", "killReward", "reloadTime", "availability", "tier"]
-        flt_fields = ["hsMultiplier", "armorMultiplier", "accuracy", "movingAccuracyPenalty", "recoilIncreasePerShot", "recoilResetTime", "shotInterval", "damageDropOffPerUnitOfDistance"]
+        int_fields = [
+            "type", "damage", "price", "ammo", "killReward", "reloadTime",
+            "availability", "tier", "iconBackgroundSizeX", "iconBackgroundSizeY",
+        ]
+        flt_fields = [
+            "hsMultiplier", "armorMultiplier", "accuracy", "movingAccuracyPenalty",
+            "recoilIncreasePerShot", "recoilResetTime", "shotInterval",
+            "damageDropOffPerUnitOfDistance", "matchEngineScaleX", "matchEngineScaleY",
+        ]
         str_fields = ["customName", "weaponSoundKey", "iconName"]
         for k in int_fields:
             if k in patch:
@@ -3532,7 +3718,50 @@ class DatabaseWorkspace:
             elif action == "scale_armor_pen":
                 w["armorMultiplier"] = round(max(0.1, min(1.0, _safe_float(w["armorMultiplier"]) * mult)), 4)
             elif action == "scale_accuracy":
-                w["accuracy"] = round(max(1.0, min(60.0, _safe_float(w["accuracy"]) * mult)), 2)
+                w["accuracy"] = round(max(1.0, min(80.0, _safe_float(w["accuracy"]) * mult)), 2)
+            elif action == "scale_hs_mult":
+                w["hsMultiplier"] = round(max(1.0, min(8.0, _safe_float(w.get("hsMultiplier"), 4.0) * mult)), 3)
+            elif action == "scale_moving_penalty":
+                w["movingAccuracyPenalty"] = round(max(0.0, min(1.0, _safe_float(w.get("movingAccuracyPenalty"), 0.5) * mult)), 4)
+            elif action == "scale_recoil_inc":
+                w["recoilIncreasePerShot"] = round(max(0.01, min(2.0, _safe_float(w.get("recoilIncreasePerShot"), 0.25) * mult)), 4)
+            elif action == "scale_recoil_reset":
+                w["recoilResetTime"] = round(max(0.05, min(2.0, _safe_float(w.get("recoilResetTime"), 0.35) * mult)), 4)
+            elif action == "scale_shot_interval":
+                w["shotInterval"] = round(max(0.04, min(3.0, _safe_float(w.get("shotInterval"), 0.1) * mult)), 4)
+            elif action == "scale_dropoff":
+                w["damageDropOffPerUnitOfDistance"] = round(max(0.0, min(0.1, _safe_float(w.get("damageDropOffPerUnitOfDistance"), 0.002) * mult)), 5)
+            elif action == "scale_kill_reward":
+                w["killReward"] = max(0, int(round(_safe_float(w.get("killReward"), 300.0) * mult / 50.0) * 50))
+        self.dirty_weapons = True
+        return self.get_weapons_and_analysis()
+
+    def apply_weapon_preset(self, preset_id: str) -> dict[str, Any]:
+        """Apply a named CS2 / CSM Weapons preset to the loaded pack."""
+        if not self.weapons_data:
+            raise ValueError("No Weapons pack loaded.")
+        csv_candidate = Path(__file__).resolve().parents[2] / "CS2 Weapon Spreadsheet (Last Weapon Update_ March 18, 2026) - Simple.csv"
+        csv_text = csv_candidate.read_text(encoding="utf-8") if csv_candidate.exists() else None
+        self.weapons_data["weapons"] = cwc.apply_weapon_preset(
+            self.weapons_data.get("weapons", []),
+            preset_id,
+            csv_text=csv_text,
+        )
+        self.dirty_weapons = True
+        return self.get_weapons_and_analysis()
+
+    def import_weapons_csv(self, csv_text: str, mode: str = "cs2_pro_calibrated") -> dict[str, Any]:
+        """Convert uploaded CS2 weapon spreadsheet CSV into the loaded weapons pack."""
+        if not str(csv_text or "").strip():
+            raise ValueError("Uploaded CSV is empty.")
+        if not self.weapons_data:
+            self.weapons_data = {"weapons": []}
+        existing = self.weapons_data.get("weapons", [])
+        self.weapons_data["weapons"] = cwc.build_weapons_from_csv(
+            csv_text=csv_text,
+            mode=mode,
+            template_weapons=existing,
+        )
         self.dirty_weapons = True
         return self.get_weapons_and_analysis()
 

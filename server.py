@@ -15,6 +15,8 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+import urllib.error
+import urllib.request
 from urllib.parse import parse_qs, urlparse
 
 import gamedata
@@ -174,6 +176,38 @@ class EditorRequestHandler(SimpleHTTPRequestHandler):
                 if path == "/api/saves":
                     return self._send_json(HTTPStatus.OK, {"saves": discover_save_files()})
 
+                if path == "/api/studio/proxy-image":
+                    raw_url = _qs_str(qs, "url").strip()
+                    u = urlparse(raw_url)
+                    if u.scheme not in ("http", "https") or not u.netloc:
+                        raise ValueError("Image URL must start with http:// or https://.")
+                    req = urllib.request.Request(
+                        raw_url,
+                        headers={
+                            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+                        },
+                    )
+                    try:
+                        with urllib.request.urlopen(req, timeout=12) as resp:
+                            ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                            ext_ok = u.path.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"))
+                            if not ctype.startswith("image/") and not (ctype == "application/octet-stream" and ext_ok):
+                                raise ValueError(f"URL did not return an image (Content-Type: {ctype or 'unknown'}).")
+                            data = resp.read(15 * 1024 * 1024 + 1)
+                            if len(data) > 15 * 1024 * 1024:
+                                raise ValueError("Image exceeds 15 MB limit.")
+                    except urllib.error.HTTPError as exc:
+                        return self._send_error_json(HTTPStatus.BAD_GATEWAY, f"Remote image host returned HTTP {exc.code}.")
+                    except urllib.error.URLError as exc:
+                        return self._send_error_json(HTTPStatus.BAD_GATEWAY, f"Could not fetch image URL: {exc.reason}")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", ctype if ctype.startswith("image/") else "image/png")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+
                 with SESSION_LOCK:
                     if path == "/api/summary":
                         return self._send_json(HTTPStatus.OK, SESSION.summary())
@@ -222,6 +256,11 @@ class EditorRequestHandler(SimpleHTTPRequestHandler):
 
                     if path == "/api/studio/diff/saves":
                         return self._send_json(HTTPStatus.OK, {"saves": SESSION.list_comparable_saves()})
+
+                    if path == "/api/studio/top20/poster":
+                        y_arg = _qs_int(qs, "year", 0) or None
+                        p_arg = _qs_int(qs, "player_id", 0) or None
+                        return self._send_json(HTTPStatus.OK, SESSION.get_top20_poster_data(year=y_arg, player_id=p_arg))
 
                     if path == "/api/players":
                         res = SESSION.list_players(
@@ -528,6 +567,18 @@ class EditorRequestHandler(SimpleHTTPRequestHandler):
                                 year=int(body["year"]),
                                 mode=str(body.get("mode", "recalculate")),
                                 vote_player_id=int(body.get("votePlayerId", 0) or 0),
+                                dry_run=bool(body.get("dryRun", False)),
+                            ),
+                        )
+
+                    if path == "/api/studio/ratings/convert-r2":
+                        yr_raw = body.get("year")
+                        yr_val = int(yr_raw) if yr_raw not in (None, "", 0, "0") else None
+                        return self._send_json(
+                            HTTPStatus.OK,
+                            SESSION.convert_ratings_to_r2(
+                                mode=str(body.get("mode", "cs2")),
+                                year=yr_val,
                                 dry_run=bool(body.get("dryRun", False)),
                             ),
                         )

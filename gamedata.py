@@ -203,7 +203,7 @@ RELATIONSHIP_TYPES = {
     4: "Chemistry Link",
 }
 
-GAME_VERSION = "1.12001"
+GAME_VERSION = "1.12003"
 
 LOGO_TYPES = {
     0: "None",

@@ -1398,3 +1398,212 @@ tr.row-cutoff td {
   font-size: 11px;
   font-weight: 600;
 }
+
+/* Player Role Matching Meter */
+.rm-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.rm-kpi {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.rm-kpi-label {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.rm-kpi-val {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 2px;
+}
+
+.rm-kpi-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  line-height: 1.3;
+}
+
+.rm-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.rm-side-box {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 9px 10px;
+}
+
+.rm-side-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  margin-bottom: 7px;
+}
+
+.rm-row {
+  margin-bottom: 8px;
+}
+
+.rm-row:last-child {
+  margin-bottom: 0;
+}
+
+.rm-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+
+.rm-track {
+  height: 7px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.rm-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.15s ease;
+}
+
+.rm-row-meta {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.rm-guide-details {
+  margin-top: 10px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 10px;
+}
+
+.rm-guide-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--blue);
+  user-select: none;
+}
+
+.rm-stat-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  margin-top: 8px;
+}
+
+.rm-stat-table th,
+.rm-stat-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+/* Top 20 Poster Studio */
+.poster-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+  margin-top: 8px;
+}
+
+.poster-studio-layout {
+  display: grid;
+  grid-template-columns: minmax(400px, 560px) 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 1080px) {
+  .poster-studio-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.poster-preview-wrap {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: #0a0c10;
+  padding: 10px;
+}
+
+#tpCanvas {
+  width: 100%;
+  max-width: 540px;
+  height: auto;
+  border-radius: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  display: block;
+}
+
+.poster-editor-panel {
+  max-height: 82vh;
+  overflow-y: auto;
+}
+
+.poster-upload-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.poster-dropzone {
+  background: var(--bg-input);
+  border: 1.5px dashed var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.poster-dropzone.dragover {
+  border-color: var(--accent);
+  background: rgba(245, 158, 11, 0.10);
+}
+
+.poster-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 7px;
+}
+
+.poster-area-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.poster-area-grid textarea {
+  font-size: 11.5px;
+  line-height: 1.35;
+}

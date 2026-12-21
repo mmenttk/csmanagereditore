@@ -1,0 +1,1636 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CheatTable CheatEngineTableVersion="45">
+  <CheatEntries>
+    <CheatEntry>
+      <ID>0</ID>
+      <Description>"Enable 1.12013 Unofficial Bugfixes, AI Transfer Controls &amp; 2D Cheats (Attach to CS Manager.exe first)"</Description>
+      <Options moDeactivateChildrenAsWell="1"/>
+      <LastState/>
+      <VariableType>Auto Assembler Script</VariableType>
+      <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+
+if not monopipe then
+  LaunchMonoDataCollector()
+end
+if not monopipe then
+  error('Failed to initialize Mono Data Collector. Attach Cheat Engine to CS Manager.exe first.')
+end
+
+local function findMethod(klass, targetName)
+  local methods = mono_class_enumMethods(klass)
+  if methods then
+    for _, m in ipairs(methods) do
+      if m.name == targetName then
+        return m.method
+      end
+    end
+  end
+  return nil
+end
+
+local function findFieldOffset(klass, fieldName, wantStatic)
+  local c = klass
+  while c and c ~= 0 do
+    local fields = mono_class_enumFields(c)
+    if fields then
+      for _, f in ipairs(fields) do
+        if f.name == fieldName then
+          if wantStatic == nil or (not not f.isStatic) == wantStatic then
+            return f.offset, c
+          end
+        end
+      end
+    end
+    c = mono_class_getParent(c)
+  end
+  return nil, nil
+end
+
+local function getStaticFieldBase(domain, klass)
+  if mono_class_getStaticFieldAddress then
+    return mono_class_getStaticFieldAddress(domain, klass)
+  end
+  if mono_class_getVTable and mono_vtable_get_static_field_data then
+    local vt = mono_class_getVTable(domain, klass)
+    if vt and vt ~= 0 then
+      return mono_vtable_get_static_field_data(vt)
+    end
+  end
+  return 0
+end
+
+local domains = mono_enumDomains()
+local domain = (domains and domains[1]) or 0
+
+local mepClass   = mono_findClass('', 'MatchEnginePlayer')
+local bmpClass   = mono_findClass('', 'BaseMatchPlayer')
+local bmtClass   = mono_findClass('', 'BaseMatchTeam')
+local memClass   = mono_findClass('', 'MatchEngineManager')
+local meuClass   = mono_findClass('', 'MatchEngineUtil')
+local muClass    = mono_findClass('', 'MatchUtil')
+local mpsClass   = mono_findClass('', 'MapPlayerStat')
+local simClass   = mono_findClass('', 'SimulationManager')
+local wepClass   = mono_findClass('', 'Weapon')
+local profClass  = mono_findClass('', 'Profile')
+local teamClass  = mono_findClass('', 'Team')
+local dhClass    = mono_findClass('', 'DataHandler')
+local psClass    = mono_findClass('', 'PlayerSkills')
+local playerClass = mono_findClass('', 'Player')
+local pcClass     = mono_findClass('', 'PlayerContract')
+local listClass   = mono_findClass('System.Collections.Generic', 'List`1')
+
+assert(mepClass and mepClass ~= 0, 'Class MatchEnginePlayer not found')
+assert(bmpClass and bmpClass ~= 0, 'Class BaseMatchPlayer not found')
+assert(bmtClass and bmtClass ~= 0, 'Class BaseMatchTeam not found')
+assert(memClass and memClass ~= 0, 'Class MatchEngineManager not found')
+assert(meuClass and meuClass ~= 0, 'Class MatchEngineUtil not found')
+assert(muClass and muClass ~= 0, 'Class MatchUtil not found')
+assert(mpsClass and mpsClass ~= 0, 'Class MapPlayerStat not found')
+assert(simClass and simClass ~= 0, 'Class SimulationManager not found')
+assert(wepClass and wepClass ~= 0, 'Class Weapon not found')
+assert(profClass and profClass ~= 0, 'Class Profile not found')
+assert(teamClass and teamClass ~= 0, 'Class Team not found')
+assert(dhClass and dhClass ~= 0, 'Class DataHandler not found')
+assert(psClass and psClass ~= 0, 'Class PlayerSkills not found')
+assert(playerClass and playerClass ~= 0, 'Class Player not found')
+assert(pcClass and pcClass ~= 0, 'Class PlayerContract not found')
+
+local mAddDmg     = findMethod(mepClass, 'AddDamageTaken')
+local mUpdTmr     = findMethod(mepClass, 'UpdateTimers')
+local mAITimeout  = findMethod(memClass, 'HandleAITimeoutChanges')
+local mGetMood    = findMethod(bmpClass, 'GetTotalMood')
+local mUpdSkills  = findMethod(bmpClass, 'UpdateCurrentSkills')
+local mShootScore = findMethod(meuClass, 'GetShootingScore')
+local mCreateStat = findMethod(muClass, 'CreateRoundPlayerStat')
+local mAddKillMat = findMethod(mpsClass, 'AddKillToMatrix')
+local mQSMulti    = findMethod(simClass, 'GetPlayersForFightRound')
+local mChgSkill   = findMethod(psClass, 'ChangeSkill')
+local mFillPlayerInt = findMethod(teamClass, 'FillPlayerTransferInterests')
+local mFillStaffInt  = findMethod(teamClass, 'FillStaffTransferInterests')
+local mProcBids      = findMethod(teamClass, 'ProcessMakingBids')
+local mRelRatio      = findMethod(teamClass, 'GetRelevanceRatioOfPlayer')
+local mEligTarget    = findMethod(playerClass, 'IsEligibleAsTransferTarget')
+
+assert(mAddDmg and mAddDmg ~= 0, 'Method MatchEnginePlayer:AddDamageTaken not found')
+assert(mUpdTmr and mUpdTmr ~= 0, 'Method MatchEnginePlayer:UpdateTimers not found')
+assert(mAITimeout and mAITimeout ~= 0, 'Method MatchEngineManager:HandleAITimeoutChanges not found')
+assert(mGetMood and mGetMood ~= 0, 'Method BaseMatchPlayer:GetTotalMood not found')
+assert(mUpdSkills and mUpdSkills ~= 0, 'Method BaseMatchPlayer:UpdateCurrentSkills not found')
+assert(mShootScore and mShootScore ~= 0, 'Method MatchEngineUtil:GetShootingScore not found')
+assert(mCreateStat and mCreateStat ~= 0, 'Method MatchUtil:CreateRoundPlayerStat not found')
+assert(mAddKillMat and mAddKillMat ~= 0, 'Method MapPlayerStat:AddKillToMatrix not found')
+assert(mQSMulti and mQSMulti ~= 0, 'Method SimulationManager:GetPlayersForFightRound not found')
+assert(mChgSkill and mChgSkill ~= 0, 'Method PlayerSkills:ChangeSkill not found')
+assert(mFillPlayerInt and mFillPlayerInt ~= 0, 'Method Team:FillPlayerTransferInterests not found')
+assert(mFillStaffInt and mFillStaffInt ~= 0, 'Method Team:FillStaffTransferInterests not found')
+assert(mProcBids and mProcBids ~= 0, 'Method Team:ProcessMakingBids not found')
+assert(mRelRatio and mRelRatio ~= 0, 'Method Team:GetRelevanceRatioOfPlayer not found')
+assert(mEligTarget and mEligTarget ~= 0, 'Method Player:IsEligibleAsTransferTarget not found')
+
+local addrAddDmg     = mono_compile_method(mAddDmg)
+local addrUpdTmr     = mono_compile_method(mUpdTmr)
+local addrAITimeout  = mono_compile_method(mAITimeout)
+local addrGetMood    = mono_compile_method(mGetMood)
+local addrUpdSkills  = mono_compile_method(mUpdSkills)
+local addrShootScore = mono_compile_method(mShootScore)
+local addrCreateStat = mono_compile_method(mCreateStat)
+local addrAddKillMat = mono_compile_method(mAddKillMat)
+local addrQSMulti    = mono_compile_method(mQSMulti)
+local addrChgSkill   = mono_compile_method(mChgSkill)
+local addrFillPlayerInt = mono_compile_method(mFillPlayerInt)
+local addrFillStaffInt  = mono_compile_method(mFillStaffInt)
+local addrProcBids      = mono_compile_method(mProcBids)
+local addrRelRatio      = mono_compile_method(mRelRatio)
+local addrEligTarget    = mono_compile_method(mEligTarget)
+
+assert(addrAddDmg and addrAddDmg ~= 0, 'Failed to JIT MatchEnginePlayer:AddDamageTaken')
+assert(addrUpdTmr and addrUpdTmr ~= 0, 'Failed to JIT MatchEnginePlayer:UpdateTimers')
+assert(addrAITimeout and addrAITimeout ~= 0, 'Failed to JIT MatchEngineManager:HandleAITimeoutChanges')
+assert(addrGetMood and addrGetMood ~= 0, 'Failed to JIT BaseMatchPlayer:GetTotalMood')
+assert(addrUpdSkills and addrUpdSkills ~= 0, 'Failed to JIT BaseMatchPlayer:UpdateCurrentSkills')
+assert(addrShootScore and addrShootScore ~= 0, 'Failed to JIT MatchEngineUtil:GetShootingScore')
+assert(addrCreateStat and addrCreateStat ~= 0, 'Failed to JIT MatchUtil:CreateRoundPlayerStat')
+assert(addrAddKillMat and addrAddKillMat ~= 0, 'Failed to JIT MapPlayerStat:AddKillToMatrix')
+assert(addrQSMulti and addrQSMulti ~= 0, 'Failed to JIT SimulationManager:GetPlayersForFightRound')
+assert(addrChgSkill and addrChgSkill ~= 0, 'Failed to JIT PlayerSkills:ChangeSkill')
+assert(addrFillPlayerInt and addrFillPlayerInt ~= 0, 'Failed to JIT Team:FillPlayerTransferInterests')
+assert(addrFillStaffInt and addrFillStaffInt ~= 0, 'Failed to JIT Team:FillStaffTransferInterests')
+assert(addrProcBids and addrProcBids ~= 0, 'Failed to JIT Team:ProcessMakingBids')
+assert(addrRelRatio and addrRelRatio ~= 0, 'Failed to JIT Team:GetRelevanceRatioOfPlayer')
+assert(addrEligTarget and addrEligTarget ~= 0, 'Failed to JIT Player:IsEligibleAsTransferTarget')
+
+local offProfTeam     = findFieldOffset(profClass, 'team', false)
+local offPlTeam       = findFieldOffset(mepClass, 'team', false)
+local offTmId         = findFieldOffset(teamClass, 'id', false)
+local offPlHealth     = findFieldOffset(mepClass, 'health', false)
+local offPlSkills     = findFieldOffset(mepClass, 'skills', false)
+local offPlCurSkills  = findFieldOffset(mepClass, 'currentSkills', false)
+local offPlPrimaryWep = findFieldOffset(mepClass, '&lt;primaryWeapon&gt;k__BackingField', false)
+local offPlMoveRec    = findFieldOffset(mepClass, 'recoilFactorFromMoving', false)
+local offPlAlert      = findFieldOffset(mepClass, 'alertness', false)
+local offWepType      = findFieldOffset(wepClass, 'type', false)
+local offMemTimeoutBy = findFieldOffset(memClass, 'timeOutBy', false)
+local offDhProfile    = findFieldOffset(dhClass, 'profile', true)
+local offComposure    = findFieldOffset(psClass, 'composure', false)
+local offTmActivePl   = findFieldOffset(teamClass, '&lt;activePlayers&gt;k__BackingField', false)
+local offTmRecentSign = findFieldOffset(teamClass, 'recentSigningsScore', false)
+local offPlContract   = findFieldOffset(playerClass, 'playerContract', false)
+local offPcBenched    = findFieldOffset(pcClass, 'benched', false)
+local offPcTxStatus   = findFieldOffset(pcClass, 'transferStatus', false)
+local offListSize     = (listClass and listClass ~= 0) and findFieldOffset(listClass, '_size', false) or nil
+if not offListSize then offListSize = 0x18 end
+
+assert(offProfTeam, 'Field Profile.team not found')
+assert(offPlTeam, 'Field Player.team not found')
+assert(offTmId, 'Field Team.id not found')
+assert(offPlHealth, 'Field BaseMatchPlayer.health not found')
+assert(offPlSkills, 'Field Player.skills not found')
+assert(offPlCurSkills, 'Field BaseMatchPlayer.currentSkills not found')
+assert(offPlPrimaryWep, 'Field BaseMatchPlayer.primaryWeapon not found')
+assert(offPlMoveRec, 'Field BaseMatchPlayer.recoilFactorFromMoving not found')
+assert(offPlAlert, 'Field MatchEnginePlayer.alertness not found')
+assert(offWepType, 'Field Weapon.type not found')
+assert(offMemTimeoutBy, 'Field MatchEngineManager.timeOutBy not found')
+assert(offDhProfile, 'Static field DataHandler.profile not found')
+assert(offComposure, 'Field PlayerSkills.composure not found')
+assert(offTmActivePl, 'Field Team.&lt;activePlayers&gt;k__BackingField not found')
+assert(offTmRecentSign, 'Field Team.recentSigningsScore not found')
+assert(offPlContract, 'Field Player.playerContract not found')
+assert(offPcBenched, 'Field PlayerContract.benched not found')
+assert(offPcTxStatus, 'Field PlayerContract.transferStatus not found')
+
+local skillNames = {
+  'tracking', 'sprayControl', 'reactions', 'crosshairPlacement',
+  'flicks', 'movement', 'pistols', 'smgs',
+  'rifles', 'snipers', 'overview', 'decisions',
+  'composure', 'teamwork', 'utility', 'leadership',
+  'consistency', 'aggression',
+}
+local skillOffsets = {}
+for i, sname in ipairs(skillNames) do
+  local soff = findFieldOffset(psClass, sname, false)
+  assert(soff, 'Field PlayerSkills.' .. sname .. ' not found')
+  skillOffsets[i] = soff
+end
+
+local dhStaticBase = getStaticFieldBase(domain, dhClass)
+assert(dhStaticBase and dhStaticBase ~= 0, 'DataHandler static storage is not initialized yet. Load a save first.')
+local staticProfPtr = dhStaticBase + offDhProfile
+
+local staticMapPtr = 0
+local offActiveMap = findFieldOffset(muClass, 'activeMatchMap', true)
+if offActiveMap then
+  local muStaticBase = getStaticFieldBase(domain, muClass)
+  if muStaticBase and muStaticBase ~= 0 then
+    staticMapPtr = muStaticBase + offActiveMap
+  end
+end
+
+local memBase = allocateMemory(16384, addrAddDmg)
+if not memBase or memBase == 0 then
+  memBase = allocateMemory(16384)
+end
+assert(memBase and memBase ~= 0, 'Failed to allocate memory for 1.12011 hooks')
+
+local zeroBuf = {}
+for i = 1, 256 do
+  zeroBuf[i] = 0
+end
+writeBytes(memBase, zeroBuf)
+
+local addrFlagNuke        = memBase + 0x00
+local addrFlagOneHit      = memBase + 0x01
+local addrFlagGod         = memBase + 0x02
+local addrReentry         = memBase + 0x03
+local addrFlagAiParity    = memBase + 0x04
+local addrFlagAntiTilt    = memBase + 0x05
+local addrFlagNoChoke     = memBase + 0x06
+local addrFlagFixShoot    = memBase + 0x07
+local addrFlagFixSniper   = memBase + 0x08
+local addrFlagFixQuickSim = memBase + 0x09
+local addrFlagFixComp     = memBase + 0x0A
+local addrFlagFixClamp20  = memBase + 0x0B
+local addrPendingSniper   = memBase + 0x0C
+local addrFlagPeakForm    = memBase + 0x0D
+local addrFlagCrispAim    = memBase + 0x0E
+local addrFlagFreezeAiTx  = memBase + 0x90
+local addrFlagCalmAiTx    = memBase + 0x91
+local addrFlagNoPoachMe   = memBase + 0x92
+
+local addrMinMoodF        = memBase + 0x10
+local addrOneF            = memBase + 0x14
+local addrCompMultF       = memBase + 0x18
+local addrCompBaseF       = memBase + 0x1C
+local addrTwentyF         = memBase + 0x20
+local addrQuarterF        = memBase + 0x24
+local addrZeroF           = memBase + 0x98
+local addrCalmSubF        = memBase + 0x9C
+
+local addrLastPlayer      = memBase + 0x28
+local addrLastMap         = memBase + 0x30
+local addrSkillOffs       = memBase + 0x40
+local addrPtrOrigBase     = memBase + 0x100
+
+writeBytes(addrMinMoodF, floatToByteTable(80.0))
+writeBytes(addrOneF, floatToByteTable(1.0))
+writeBytes(addrCompMultF, floatToByteTable(1.5))
+writeBytes(addrCompBaseF, floatToByteTable(15.0))
+writeBytes(addrTwentyF, floatToByteTable(20.0))
+writeBytes(addrQuarterF, floatToByteTable(0.25))
+writeBytes(addrZeroF, floatToByteTable(0.0))
+writeBytes(addrCalmSubF, floatToByteTable(0.35))
+for i, soff in ipairs(skillOffsets) do
+  writeBytes(addrSkillOffs + (i - 1) * 4, dwordToByteTable(soff))
+end
+
+local addrHookAddDmg      = memBase + 0x800
+local addrHookUpdTmr      = memBase + 0xA00
+local addrHookAITimeout   = memBase + 0xC00
+local addrHookGetMood     = memBase + 0xE00
+local addrHookUpdSkills   = memBase + 0x1000
+local addrHookShootScore  = memBase + 0x1200
+local addrHookCreateStat  = memBase + 0x1400
+local addrHookAddKillMat  = memBase + 0x1600
+local addrHookQSMulti     = memBase + 0x1800
+local addrHookChgSkill    = memBase + 0x1A00
+local addrHookFillPlayerInt = memBase + 0x1C00
+local addrHookFillStaffInt  = memBase + 0x1E00
+local addrHookProcBids      = memBase + 0x2000
+local addrHookRelRatio      = memBase + 0x2200
+local addrHookEligTarget    = memBase + 0x2400
+
+local syms = {
+  csm_flag_nuke          = addrFlagNuke,
+  csm_flag_onehit        = addrFlagOneHit,
+  csm_flag_god           = addrFlagGod,
+  csm_reentry_guard      = addrReentry,
+  csm_flag_ai_parity     = addrFlagAiParity,
+  csm_flag_antitilt      = addrFlagAntiTilt,
+  csm_flag_nochoke       = addrFlagNoChoke,
+  csm_flag_fix_shoot     = addrFlagFixShoot,
+  csm_flag_fix_sniper    = addrFlagFixSniper,
+  csm_flag_fix_quicksim  = addrFlagFixQuickSim,
+  csm_flag_fix_composure = addrFlagFixComp,
+  csm_flag_fix_clamp20   = addrFlagFixClamp20,
+  csm_pending_sniper     = addrPendingSniper,
+  csm_flag_peakform      = addrFlagPeakForm,
+  csm_flag_crispaim      = addrFlagCrispAim,
+  csm_flag_freeze_ai_tx  = addrFlagFreezeAiTx,
+  csm_flag_calm_ai_tx    = addrFlagCalmAiTx,
+  csm_flag_no_poach_me   = addrFlagNoPoachMe,
+  csm_min_mood_f         = addrMinMoodF,
+  csm_one_f              = addrOneF,
+  csm_comp_mult_f        = addrCompMultF,
+  csm_comp_base_f        = addrCompBaseF,
+  csm_twenty_f           = addrTwentyF,
+  csm_quarter_f          = addrQuarterF,
+  csm_zero_f             = addrZeroF,
+  csm_calm_sub_f         = addrCalmSubF,
+  csm_last_my_player     = addrLastPlayer,
+  csm_last_match_map     = addrLastMap,
+  csm_skill_offs         = addrSkillOffs,
+  csm_ptr_AddDmg_orig        = addrPtrOrigBase + 0x00,
+  csm_ptr_UpdTmr_orig        = addrPtrOrigBase + 0x08,
+  csm_ptr_AITimeout_orig     = addrPtrOrigBase + 0x10,
+  csm_ptr_GetMood_orig       = addrPtrOrigBase + 0x18,
+  csm_ptr_UpdSkills_orig     = addrPtrOrigBase + 0x20,
+  csm_ptr_ShootScore_orig    = addrPtrOrigBase + 0x28,
+  csm_ptr_CreateStat_orig    = addrPtrOrigBase + 0x30,
+  csm_ptr_AddKillMat_orig    = addrPtrOrigBase + 0x38,
+  csm_ptr_QSMulti_orig       = addrPtrOrigBase + 0x40,
+  csm_ptr_ChgSkill_orig      = addrPtrOrigBase + 0x48,
+  csm_ptr_FillPlayerInt_orig = addrPtrOrigBase + 0x50,
+  csm_ptr_FillStaffInt_orig  = addrPtrOrigBase + 0x58,
+  csm_ptr_ProcBids_orig      = addrPtrOrigBase + 0x60,
+  csm_ptr_RelRatio_orig      = addrPtrOrigBase + 0x68,
+  csm_ptr_EligTarget_orig    = addrPtrOrigBase + 0x70,
+  csm_hook_AddDmg        = addrHookAddDmg,
+  csm_hook_UpdTmr        = addrHookUpdTmr,
+  csm_hook_AITimeout     = addrHookAITimeout,
+  csm_hook_GetMood       = addrHookGetMood,
+  csm_hook_UpdSkills     = addrHookUpdSkills,
+  csm_hook_ShootScore    = addrHookShootScore,
+  csm_hook_CreateStat    = addrHookCreateStat,
+  csm_hook_AddKillMat    = addrHookAddKillMat,
+  csm_hook_QSMulti       = addrHookQSMulti,
+  csm_hook_ChgSkill      = addrHookChgSkill,
+  csm_hook_FillPlayerInt = addrHookFillPlayerInt,
+  csm_hook_FillStaffInt  = addrHookFillStaffInt,
+  csm_hook_ProcBids      = addrHookProcBids,
+  csm_hook_RelRatio      = addrHookRelRatio,
+  csm_hook_EligTarget    = addrHookEligTarget,
+}
+
+local nearStubs = {}
+
+local function cleanupOnFail()
+  for name, _ in pairs(syms) do
+    pcall(unregisterSymbol, name)
+  end
+  for _, st in ipairs(nearStubs) do
+    pcall(deAlloc, st)
+  end
+  pcall(deAlloc, memBase)
+end
+
+local function readS32FromBytes(b, idx)
+  local u = b[idx] + b[idx + 1] * 256 + b[idx + 2] * 65536 + b[idx + 3] * 16777216
+  if u &gt;= 2147483648 then u = u - 4294967296 end
+  return u
+end
+
+local function writeS32ToBytes(b, idx, val, ctx)
+  assert(val &gt;= -2147483648 and val &lt;= 2147483647, ctx .. ': relocated disp32 out of 32-bit range')
+  local dw = dwordToByteTable(val % 0x100000000)
+  for j = 1, 4 do
+    b[idx + j - 1] = dw[j]
+  end
+end
+
+local function isPrefixByte(v)
+  if v &gt;= 0x40 and v &lt;= 0x4F then return true end
+  return v == 0x66 or v == 0x67 or v == 0xF0 or v == 0xF2 or v == 0xF3
+      or v == 0x26 or v == 0x2E or v == 0x36 or v == 0x3E or v == 0x64 or v == 0x65
+end
+
+local function relocateStolenBytes(name, targetAddr, trampAddr, stolenLen)
+  local outBytes = {}
+  local off = 0
+  while off &lt; stolenLen do
+    local insAddr = targetAddr + off
+    local trampInsAddr = trampAddr + off
+    local insSize = getInstructionSize(insAddr)
+    assert(insSize and insSize &gt; 0, string.format('%s: getInstructionSize failed at %X', name, insAddr))
+    local b = readBytes(insAddr, insSize, true)
+    assert(b and #b == insSize, string.format('%s: readBytes failed at %X', name, insAddr))
+
+    local p = 1
+    while p &lt;= insSize and isPrefixByte(b[p]) do
+      p = p + 1
+    end
+    local op = (p &lt;= insSize) and b[p] or 0
+
+    -- Reject un-relocatable short branches (rel8)
+    if (op &gt;= 0x70 and op &lt;= 0x7F) or op == 0xEB or (op &gt;= 0xE0 and op &lt;= 0xE3) then
+      error(string.format('%s: un-relocatable short branch (0x%02X) in stolen prologue at %X', name, op, insAddr))
+    end
+
+    local insNext = insAddr + insSize
+    local trampNext = trampInsAddr + insSize
+    local didReloc = false
+
+    -- Relative 32-bit calls/jumps: E8 rel32, E9 rel32, 0F 80..8F rel32
+    if (op == 0xE8 or op == 0xE9) and (insSize - p + 1 == 5) then
+      local disp = readS32FromBytes(b, p + 1)
+      writeS32ToBytes(b, p + 1, (insNext + disp) - trampNext, name .. ' call/jmp')
+      didReloc = true
+    elseif op == 0x0F and (p + 1 &lt;= insSize) and b[p + 1] &gt;= 0x80 and b[p + 1] &lt;= 0x8F and (insSize - p + 1 == 6) then
+      local disp = readS32FromBytes(b, p + 2)
+      writeS32ToBytes(b, p + 2, (insNext + disp) - trampNext, name .. ' jcc')
+      didReloc = true
+    end
+
+    -- Check disassemble output for pure RIP-relative [hexAddr] memory operands
+    if not didReloc and insSize &gt;= 5 then
+      local disOk, disStr = pcall(disassemble, insAddr)
+      if disOk and type(disStr) == 'string' then
+        local body = disStr:match('%-%s*[^%-]+%-%s*(.+)$') or disStr
+        local hexMem = body:match('%[(%x+)%]')
+        if hexMem and #hexMem &gt;= 4 then
+          local memTarget = tonumber(hexMem, 16)
+          if memTarget then
+            local foundIdx = nil
+            for idx = 1, insSize - 3 do
+              local cand = readS32FromBytes(b, idx)
+              if insNext + cand == memTarget then
+                foundIdx = idx
+                break
+              end
+            end
+            assert(foundIdx, string.format('%s: failed to locate RIP disp32 for %s at %X', name, body, insAddr))
+            writeS32ToBytes(b, foundIdx, memTarget - trampNext, name .. ' rip-mem')
+          end
+        end
+      end
+    end
+
+    for i = 1, insSize do
+      outBytes[#outBytes + 1] = b[i]
+    end
+    off = off + insSize
+  end
+  return outBytes
+end
+
+local function writeAbsJmp64(atAddr, destAddr)
+  local bytes = { 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 }
+  local qw = qwordToByteTable(destAddr)
+  for i = 1, 8 do
+    bytes[6 + i] = qw[i]
+  end
+  writeBytes(atAddr, bytes)
+end
+
+local function buildPatch(name, ptrOrigAddr, targetAddr, hookAddr)
+  local nearStub = allocateMemory(256, targetAddr)
+  if not nearStub or nearStub == 0 then
+    nearStub = allocateMemory(256)
+  end
+  assert(nearStub and nearStub ~= 0, name .. ': failed to allocate near relay/trampoline')
+  table.insert(nearStubs, nearStub)
+
+  local trampAddr = nearStub + 0x00
+  local relayAddr = nearStub + 0x80
+  writeAbsJmp64(relayAddr, hookAddr)
+
+  local useRel = math.abs(relayAddr - (targetAddr + 5)) &lt; 0x70000000
+  local minPatch = useRel and 5 or 14
+  local stolenLen = 0
+  while stolenLen &lt; minPatch do
+    local insSize = getInstructionSize(targetAddr + stolenLen)
+    assert(insSize and insSize &gt; 0, string.format('%s: failed to disassemble instruction at %X', name, targetAddr + stolenLen))
+    stolenLen = stolenLen + insSize
+  end
+  assert(stolenLen &lt;= 96, name .. ': stolen prologue unexpectedly large')
+
+  local origBytes = readBytes(targetAddr, stolenLen, true)
+  assert(origBytes and #origBytes == stolenLen, string.format('%s: failed to read prologue at %X', name, targetAddr))
+
+  local relocBytes = relocateStolenBytes(name, targetAddr, trampAddr, stolenLen)
+  writeBytes(trampAddr, relocBytes)
+  writeAbsJmp64(trampAddr + stolenLen, targetAddr + stolenLen)
+  writeBytes(ptrOrigAddr, qwordToByteTable(trampAddr))
+
+  local patchBytes = {}
+  if useRel then
+    local rel = relayAddr - (targetAddr + 5)
+    local dw = dwordToByteTable(rel % 0x100000000)
+    patchBytes[1] = 0xE9
+    for i = 1, 4 do
+      patchBytes[1 + i] = dw[i]
+    end
+  else
+    local qw = qwordToByteTable(relayAddr)
+    patchBytes[1] = 0xFF
+    patchBytes[2] = 0x25
+    patchBytes[3] = 0x00
+    patchBytes[4] = 0x00
+    patchBytes[5] = 0x00
+    patchBytes[6] = 0x00
+    for i = 1, 8 do
+      patchBytes[6 + i] = qw[i]
+    end
+  end
+
+  for i = #patchBytes + 1, stolenLen do
+    patchBytes[i] = 0x90
+  end
+
+  return {
+    name = name,
+    nearStub = nearStub,
+    trampAddr = trampAddr,
+    relayAddr = relayAddr,
+    target = targetAddr,
+    stolenLen = stolenLen,
+    orig = origBytes,
+    patch = patchBytes,
+    refCount = 0,
+    installed = false,
+  }
+end
+
+local ok, err = pcall(function()
+  for name, addr in pairs(syms) do
+    registerSymbol(name, addr)
+  end
+
+  local patches = {
+    AddDmg     = buildPatch('AddDmg',     syms.csm_ptr_AddDmg_orig,     addrAddDmg,     addrHookAddDmg),
+    UpdTmr     = buildPatch('UpdTmr',     syms.csm_ptr_UpdTmr_orig,     addrUpdTmr,     addrHookUpdTmr),
+    AITimeout  = buildPatch('AITimeout',  syms.csm_ptr_AITimeout_orig,  addrAITimeout,  addrHookAITimeout),
+    GetMood    = buildPatch('GetMood',    syms.csm_ptr_GetMood_orig,    addrGetMood,    addrHookGetMood),
+    UpdSkills  = buildPatch('UpdSkills',  syms.csm_ptr_UpdSkills_orig,  addrUpdSkills,  addrHookUpdSkills),
+    ShootScore = buildPatch('ShootScore', syms.csm_ptr_ShootScore_orig, addrShootScore, addrHookShootScore),
+    CreateStat = buildPatch('CreateStat', syms.csm_ptr_CreateStat_orig, addrCreateStat, addrHookCreateStat),
+    AddKillMat = buildPatch('AddKillMat', syms.csm_ptr_AddKillMat_orig, addrAddKillMat, addrHookAddKillMat),
+    QSMulti       = buildPatch('QSMulti',       syms.csm_ptr_QSMulti_orig,       addrQSMulti,       addrHookQSMulti),
+    ChgSkill      = buildPatch('ChgSkill',      syms.csm_ptr_ChgSkill_orig,      addrChgSkill,      addrHookChgSkill),
+    FillPlayerInt = buildPatch('FillPlayerInt', syms.csm_ptr_FillPlayerInt_orig, addrFillPlayerInt, addrHookFillPlayerInt),
+    FillStaffInt  = buildPatch('FillStaffInt',  syms.csm_ptr_FillStaffInt_orig,  addrFillStaffInt,  addrHookFillStaffInt),
+    ProcBids      = buildPatch('ProcBids',      syms.csm_ptr_ProcBids_orig,      addrProcBids,      addrHookProcBids),
+    RelRatio      = buildPatch('RelRatio',      syms.csm_ptr_RelRatio_orig,      addrRelRatio,      addrHookRelRatio),
+    EligTarget    = buildPatch('EligTarget',    syms.csm_ptr_EligTarget_orig,    addrEligTarget,    addrHookEligTarget),
+  }
+
+  local cacheMapSnippet = ''
+  local checkMapSnippet = ''
+  if staticMapPtr ~= 0 then
+    cacheMapSnippet = string.format([[
+      mov rax, %016X
+      mov rax, [rax]
+      mov [csm_last_match_map], rax
+    ]], staticMapPtr)
+    checkMapSnippet = string.format([[
+      mov rax, %016X
+      mov rax, [rax]
+      test rax, rax
+      jz csm_updtmr_orig_jmp
+      cmp rax, [csm_last_match_map]
+      jne csm_updtmr_orig_jmp
+    ]], staticMapPtr)
+  end
+
+  local aaScript = string.format([[
+csm_hook_AddDmg:
+  mov al, [csm_flag_god]
+  or al, [csm_flag_onehit]
+  test al, al
+  jz csm_adddmg_orig_jmp
+
+  mov rax, %016X
+  mov rax, [rax]
+  test rax, rax
+  jz csm_adddmg_orig_jmp
+  mov r10d, [rax+%X]
+
+  test rcx, rcx
+  jz csm_adddmg_orig_jmp
+  mov rax, [rcx+%X]
+  test rax, rax
+  jz csm_adddmg_orig_jmp
+  mov eax, [rax+%X]
+  cmp eax, r10d
+  jne csm_adddmg_enemy
+
+csm_adddmg_ally:
+  mov al, [csm_flag_god]
+  test al, al
+  jz csm_adddmg_orig_jmp
+  ret
+
+csm_adddmg_enemy:
+  mov al, [csm_flag_onehit]
+  test al, al
+  jz csm_adddmg_orig_jmp
+  test rdx, rdx
+  jz csm_adddmg_orig_jmp
+  mov rax, [rdx+%X]
+  test rax, rax
+  jz csm_adddmg_orig_jmp
+  mov eax, [rax+%X]
+  cmp eax, r10d
+  jne csm_adddmg_orig_jmp
+  mov r8d, 3E7
+  mov r9d, 2
+
+csm_adddmg_orig_jmp:
+  jmp qword ptr [csm_ptr_AddDmg_orig]
+
+csm_hook_UpdTmr:
+  test rcx, rcx
+  jz csm_updtmr_orig_jmp
+
+  mov rax, %016X
+  mov rax, [rax]
+  test rax, rax
+  jz csm_updtmr_orig_jmp
+  mov r10d, [rax+%X]
+
+  mov rax, [rcx+%X]
+  test rax, rax
+  jz csm_updtmr_orig_jmp
+  mov eax, [rax+%X]
+  cmp eax, r10d
+  jne csm_updtmr_enemy
+
+csm_updtmr_ally:
+  mov eax, [rcx+%X]
+  cmp eax, 0
+  jle csm_updtmr_orig_jmp
+  mov rax, rcx
+  mov [csm_last_my_player], rax
+%s
+  mov al, [csm_flag_crispaim]
+  test al, al
+  jz csm_updtmr_orig_jmp
+  mov dword ptr [rcx+%X], 0
+  mov eax, 3F800000
+  mov [rcx+%X], eax
+  jmp csm_updtmr_orig_jmp
+
+csm_updtmr_enemy:
+  mov al, [csm_flag_nuke]
+  test al, al
+  jz csm_updtmr_orig_jmp
+
+  mov al, [csm_reentry_guard]
+  test al, al
+  jnz csm_updtmr_orig_jmp
+
+  mov eax, [rcx+%X]
+  cmp eax, 0
+  jle csm_updtmr_orig_jmp
+
+  mov rax, [csm_last_my_player]
+  test rax, rax
+  jz csm_updtmr_orig_jmp
+  cmp rax, rcx
+  je csm_updtmr_orig_jmp
+  mov rdx, rax
+
+  mov rax, [rdx+%X]
+  test rax, rax
+  jz csm_updtmr_orig_jmp
+  mov eax, [rax+%X]
+  cmp eax, r10d
+  jne csm_updtmr_orig_jmp
+
+  mov eax, [rdx+%X]
+  cmp eax, 0
+  jle csm_updtmr_orig_jmp
+%s
+  mov byte ptr [csm_reentry_guard], 1
+  push rcx
+  sub rsp, 30
+  mov qword ptr [rsp+20], 0
+  mov qword ptr [rsp+28], 0
+  mov r8d, 3E7
+  mov r9d, 2
+  call qword ptr [csm_ptr_AddDmg_orig]
+  add rsp, 30
+  pop rcx
+  mov byte ptr [csm_reentry_guard], 0
+
+csm_updtmr_orig_jmp:
+  jmp qword ptr [csm_ptr_UpdTmr_orig]
+
+csm_hook_AITimeout:
+  mov al, [csm_flag_ai_parity]
+  test al, al
+  jz csm_aitimeout_orig_jmp
+
+  test rcx, rcx
+  jz csm_aitimeout_orig_jmp
+
+  mov rax, %016X
+  mov rax, [rax]
+  test rax, rax
+  jz csm_aitimeout_orig_jmp
+  mov r10d, [rax+%X]
+
+  mov eax, [rcx+%X]
+  cmp eax, r10d
+  jne csm_aitimeout_orig_jmp
+
+  ret
+
+csm_aitimeout_orig_jmp:
+  jmp qword ptr [csm_ptr_AITimeout_orig]
+
+csm_hook_GetMood:
+  mov al, [csm_flag_antitilt]
+  or al, [csm_flag_fix_composure]
+  test al, al
+  jz csm_getmood_orig_jmp
+
+  push rcx
+  sub rsp, 20
+  call qword ptr [csm_ptr_GetMood_orig]
+  add rsp, 20
+  pop rcx
+
+  test rcx, rcx
+  jz csm_getmood_ret
+
+  mov al, [csm_flag_fix_composure]
+  test al, al
+  jz csm_getmood_check_antitilt
+
+  mov rax, [rcx+%X]
+  test rax, rax
+  jz csm_getmood_check_antitilt
+  movss xmm1, [rax+%X]
+  mulss xmm1, [csm_comp_mult_f]
+  addss xmm1, [csm_comp_base_f]
+  maxss xmm0, xmm1
+
+csm_getmood_check_antitilt:
+  mov al, [csm_flag_antitilt]
+  test al, al
+  jz csm_getmood_ret
+
+  mov rax, %016X
+  mov rax, [rax]
+  test rax, rax
+  jz csm_getmood_ret
+  mov r10d, [rax+%X]
+
+  mov rax, [rcx+%X]
+  test rax, rax
+  jz csm_getmood_ret
+  mov eax, [rax+%X]
+  cmp eax, r10d
+  jne csm_getmood_ret
+
+  movss xmm1, [csm_min_mood_f]
+  maxss xmm0, xmm1
+
+csm_getmood_ret:
+  ret
+
+csm_getmood_orig_jmp:
+  jmp qword ptr [csm_ptr_GetMood_orig]
+
+csm_hook_UpdSkills:
+  mov al, [csm_flag_nochoke]
+  or al, [csm_flag_peakform]
+  test al, al
+  jz csm_updskills_orig_jmp
+
+  push rcx
+  sub rsp, 40
+  mov rax, [rsp+70]
+  mov [rsp+20], rax
+  mov rax, [rsp+78]
+  mov [rsp+28], rax
+  mov rax, [rsp+80]
+  mov [rsp+30], rax
+  call qword ptr [csm_ptr_UpdSkills_orig]
+  add rsp, 40
+  pop rcx
+
+  test rcx, rcx
+  jz csm_updskills_ret
+
+  mov rax, %016X
+  mov rax, [rax]
+  test rax, rax
+  jz csm_updskills_ret
+  mov r10d, [rax+%X]
+
+  mov rax, [rcx+%X]
+  test rax, rax
+  jz csm_updskills_ret
+  mov eax, [rax+%X]
+  cmp eax, r10d
+  jne csm_updskills_ret
+
+  mov rdx, [rcx+%X]
+  test rdx, rdx
+  jz csm_updskills_ret
+  mov r8, [rcx+%X]
+  test r8, r8
+  jz csm_updskills_ret
+
+  mov al, [csm_flag_peakform]
+  test al, al
+  jnz csm_updskills_peak_setup
+
+  lea r9, [csm_skill_offs]
+  mov r10d, 10
+csm_updskills_loop:
+  mov eax, [r9]
+  movss xmm0, [rdx+rax]
+  movss xmm1, [r8+rax]
+  maxss xmm0, xmm1
+  movss [r8+rax], xmm0
+  add r9, 4
+  dec r10d
+  jnz csm_updskills_loop
+  jmp csm_updskills_ret
+
+csm_updskills_peak_setup:
+  lea r9, [csm_skill_offs]
+  mov r10d, 10
+  movss xmm0, [csm_twenty_f]
+csm_updskills_peak_loop:
+  mov eax, [r9]
+  movss [r8+rax], xmm0
+  add r9, 4
+  dec r10d
+  jnz csm_updskills_peak_loop
+
+csm_updskills_ret:
+  ret
+
+csm_updskills_orig_jmp:
+  jmp qword ptr [csm_ptr_UpdSkills_orig]
+
+csm_hook_ShootScore:
+  mov al, [csm_flag_fix_shoot]
+  test al, al
+  jz csm_shootscore_orig_jmp
+
+  comiss xmm2, [csm_quarter_f]
+  jae csm_shootscore_orig_jmp
+
+  sub rsp, 28
+  call qword ptr [csm_ptr_ShootScore_orig]
+  add rsp, 28
+  movss xmm1, [csm_one_f]
+  maxss xmm0, xmm1
+  ret
+
+csm_shootscore_orig_jmp:
+  jmp qword ptr [csm_ptr_ShootScore_orig]
+
+csm_hook_CreateStat:
+  mov byte ptr [csm_pending_sniper], 0
+  mov al, [csm_flag_fix_sniper]
+  test al, al
+  jz csm_createstat_orig_jmp
+
+  test rcx, rcx
+  jz csm_createstat_call
+  mov rax, [rcx+%X]
+  test rax, rax
+  jz csm_createstat_call
+  mov eax, [rax+%X]
+  cmp eax, 3
+  jne csm_createstat_call
+  mov byte ptr [csm_pending_sniper], 1
+
+csm_createstat_call:
+  sub rsp, 38
+  mov rax, [rsp+60]
+  mov [rsp+20], rax
+  call qword ptr [csm_ptr_CreateStat_orig]
+  add rsp, 38
+  mov byte ptr [csm_pending_sniper], 0
+  ret
+
+csm_createstat_orig_jmp:
+  jmp qword ptr [csm_ptr_CreateStat_orig]
+
+csm_hook_AddKillMat:
+  mov al, [csm_flag_fix_sniper]
+  test al, al
+  jz csm_addkillmat_orig_jmp
+
+  mov al, [csm_pending_sniper]
+  test al, al
+  jz csm_addkillmat_orig_jmp
+
+  cmp r8d, 0
+  jne csm_addkillmat_orig_jmp
+
+  mov byte ptr [csm_pending_sniper], 0
+  push rcx
+  push rdx
+  sub rsp, 28
+  call qword ptr [csm_ptr_AddKillMat_orig]
+  mov rcx, [rsp+30]
+  mov rdx, [rsp+28]
+  mov r8d, 2
+  call qword ptr [csm_ptr_AddKillMat_orig]
+  add rsp, 28
+  pop rdx
+  pop rcx
+  ret
+
+csm_addkillmat_orig_jmp:
+  jmp qword ptr [csm_ptr_AddKillMat_orig]
+
+csm_hook_QSMulti:
+  mov al, [csm_flag_fix_quicksim]
+  test al, al
+  jz csm_qsmulti_orig_jmp
+
+  mov rax, rdx
+  ret
+
+csm_qsmulti_orig_jmp:
+  jmp qword ptr [csm_ptr_QSMulti_orig]
+
+csm_hook_ChgSkill:
+  mov al, [csm_flag_fix_clamp20]
+  test al, al
+  jz csm_chgskill_orig_jmp
+
+  push rcx
+  sub rsp, 20
+  call qword ptr [csm_ptr_ChgSkill_orig]
+  add rsp, 20
+  pop rcx
+
+  test rcx, rcx
+  jz csm_chgskill_ret
+
+  lea r9, [csm_skill_offs]
+  mov r10d, 12
+csm_chgskill_loop:
+  mov eax, [r9]
+  movss xmm0, [rcx+rax]
+  movss xmm1, [csm_twenty_f]
+  minss xmm0, xmm1
+  movss [rcx+rax], xmm0
+  add r9, 4
+  dec r10d
+  jnz csm_chgskill_loop
+
+csm_chgskill_ret:
+  ret
+
+csm_chgskill_orig_jmp:
+  jmp qword ptr [csm_ptr_ChgSkill_orig]
+
+csm_hook_FillPlayerInt:
+  mov al, [csm_flag_freeze_ai_tx]
+  test al, al
+  jz csm_fillplayerint_orig_jmp
+  ret
+
+csm_fillplayerint_orig_jmp:
+  jmp qword ptr [csm_ptr_FillPlayerInt_orig]
+
+csm_hook_FillStaffInt:
+  mov al, [csm_flag_freeze_ai_tx]
+  test al, al
+  jz csm_fillstaffint_orig_jmp
+  test dl, dl
+  jnz csm_fillstaffint_orig_jmp
+  ret
+
+csm_fillstaffint_orig_jmp:
+  jmp qword ptr [csm_ptr_FillStaffInt_orig]
+
+csm_hook_ProcBids:
+  mov al, [csm_flag_freeze_ai_tx]
+  test al, al
+  jz csm_procbids_check_calm
+  ret
+
+csm_procbids_check_calm:
+  mov al, [csm_flag_calm_ai_tx]
+  test al, al
+  jz csm_procbids_orig_jmp
+  test rcx, rcx
+  jz csm_procbids_orig_jmp
+  mov rax, [rcx+%X]
+  test rax, rax
+  jz csm_procbids_orig_jmp
+  cmp dword ptr [rax+%X], 5
+  jl csm_procbids_orig_jmp
+  movss xmm0, [rcx+%X]
+  comiss xmm0, [csm_zero_f]
+  jbe csm_procbids_orig_jmp
+  ret
+
+csm_procbids_orig_jmp:
+  jmp qword ptr [csm_ptr_ProcBids_orig]
+
+csm_hook_RelRatio:
+  mov al, [csm_flag_no_poach_me]
+  test al, al
+  jz csm_relratio_check_calm
+  test rdx, rdx
+  jz csm_relratio_check_calm
+  mov rax, %016X
+  mov rax, [rax]
+  test rax, rax
+  jz csm_relratio_check_calm
+  mov r10d, [rax+%X]
+  mov rax, [rdx+%X]
+  test rax, rax
+  jz csm_relratio_check_calm
+  mov eax, [rax+%X]
+  cmp eax, r10d
+  jne csm_relratio_check_calm
+  mov rax, [rdx+%X]
+  test rax, rax
+  jz csm_relratio_block
+  cmp byte ptr [rax+%X], 0
+  jne csm_relratio_check_calm
+  cmp dword ptr [rax+%X], 1
+  je csm_relratio_check_calm
+
+csm_relratio_block:
+  xorps xmm0, xmm0
+  ret
+
+csm_relratio_check_calm:
+  mov al, [csm_flag_calm_ai_tx]
+  test al, al
+  jz csm_relratio_orig_jmp
+  push rcx
+  sub rsp, 20
+  call qword ptr [csm_ptr_RelRatio_orig]
+  add rsp, 20
+  pop rcx
+  test rcx, rcx
+  jz csm_relratio_ret
+  mov rax, [rcx+%X]
+  test rax, rax
+  jz csm_relratio_ret
+  cmp dword ptr [rax+%X], 5
+  jl csm_relratio_ret
+  subss xmm0, [csm_calm_sub_f]
+  maxss xmm0, [csm_zero_f]
+
+csm_relratio_ret:
+  ret
+
+csm_relratio_orig_jmp:
+  jmp qword ptr [csm_ptr_RelRatio_orig]
+
+csm_hook_EligTarget:
+  mov al, [csm_flag_no_poach_me]
+  test al, al
+  jz csm_eligtarget_orig_jmp
+  test rcx, rcx
+  jz csm_eligtarget_orig_jmp
+  mov rax, %016X
+  mov rax, [rax]
+  test rax, rax
+  jz csm_eligtarget_orig_jmp
+  mov r10d, [rax+%X]
+  mov rax, [rcx+%X]
+  test rax, rax
+  jz csm_eligtarget_orig_jmp
+  mov eax, [rax+%X]
+  cmp eax, r10d
+  jne csm_eligtarget_orig_jmp
+  mov rax, [rcx+%X]
+  test rax, rax
+  jz csm_eligtarget_block
+  cmp byte ptr [rax+%X], 0
+  jne csm_eligtarget_orig_jmp
+  cmp dword ptr [rax+%X], 1
+  je csm_eligtarget_orig_jmp
+
+csm_eligtarget_block:
+  xor eax, eax
+  ret
+
+csm_eligtarget_orig_jmp:
+  jmp qword ptr [csm_ptr_EligTarget_orig]
+]],
+    staticProfPtr, offProfTeam, offPlTeam, offTmId, offPlTeam, offTmId,
+    staticProfPtr, offProfTeam, offPlTeam, offTmId, offPlHealth, cacheMapSnippet, offPlMoveRec, offPlAlert,
+    offPlHealth, offPlTeam, offTmId, offPlHealth, checkMapSnippet,
+    staticProfPtr, offProfTeam, offMemTimeoutBy,
+    offPlSkills, offComposure, staticProfPtr, offProfTeam, offPlTeam, offTmId,
+    staticProfPtr, offProfTeam, offPlTeam, offTmId, offPlSkills, offPlCurSkills,
+    offPlPrimaryWep, offWepType,
+    offTmActivePl, offListSize, offTmRecentSign,
+    staticProfPtr, offProfTeam, offPlTeam, offTmId, offPlContract, offPcBenched, offPcTxStatus, offTmActivePl, offListSize,
+    staticProfPtr, offProfTeam, offPlTeam, offTmId, offPlContract, offPcBenched, offPcTxStatus
+  )
+
+  local aaOk, aaErr = autoAssemble(aaScript)
+  assert(aaOk, 'AutoAssemble failed: ' .. tostring(aaErr))
+
+  local cheatState = {
+    memBase = memBase,
+    nearStubs = nearStubs,
+    patches = patches,
+    syms = syms,
+    flagStates = {},
+  }
+  _G.CSM_2D_CHEAT = cheatState
+
+  _G.CSM_2D_SET_TOGGLE = function(flagSym, val, hookKeys)
+    local st = _G.CSM_2D_CHEAT
+    if not st then return end
+    local fAddr = st.syms[flagSym]
+    if fAddr then
+      writeBytes(fAddr, { val ~= 0 and 1 or 0 })
+    end
+    local prev = st.flagStates[flagSym] or 0
+    local nextVal = (val ~= 0) and 1 or 0
+    if prev == nextVal then return end
+    st.flagStates[flagSym] = nextVal
+
+    local toApply = {}
+    local toRemove = {}
+    for _, hk in ipairs(hookKeys or {}) do
+      local p = st.patches[hk]
+      if p then
+        if nextVal == 1 then
+          p.refCount = p.refCount + 1
+          if not p.installed and p.refCount &gt; 0 then
+            table.insert(toApply, p)
+          end
+        else
+          p.refCount = math.max(0, p.refCount - 1)
+          if p.installed and p.refCount == 0 then
+            table.insert(toRemove, p)
+          end
+        end
+      end
+    end
+
+    if #toApply &gt; 0 or #toRemove &gt; 0 then
+      pcall(pause)
+      local pOk, pErr = pcall(function()
+        for _, p in ipairs(toApply) do
+          fullAccess(p.target, p.stolenLen)
+          writeBytes(p.target, p.patch)
+          p.installed = true
+        end
+        for _, p in ipairs(toRemove) do
+          fullAccess(p.target, #p.orig)
+          writeBytes(p.target, p.orig)
+          p.installed = false
+        end
+      end)
+      pcall(unpause)
+      if not pOk then error(pErr) end
+    end
+  end
+end)
+
+if not ok then
+  _G.CSM_2D_SET_TOGGLE = nil
+  _G.CSM_2D_CHEAT = nil
+  cleanupOnFail()
+  error(err)
+end
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+
+local s = _G.CSM_2D_CHEAT
+if s then
+  pcall(writeBytes, s.memBase, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+  pcall(writeBytes, s.memBase + 0x90, {0, 0, 0, 0})
+  pcall(pause)
+  if s.patches then
+    for _, p in pairs(s.patches) do
+      if p.installed and p.target and p.orig then
+        pcall(fullAccess, p.target, #p.orig)
+        pcall(writeBytes, p.target, p.orig)
+        p.installed = false
+        p.refCount = 0
+      end
+    end
+  end
+  pcall(unpause)
+  if s.syms then
+    for name, _ in pairs(s.syms) do
+      pcall(unregisterSymbol, name)
+    end
+  end
+  if s.nearStubs then
+    for _, st in ipairs(s.nearStubs) do
+      pcall(deAlloc, st)
+    end
+  end
+  if s.memBase then
+    pcall(deAlloc, s.memBase)
+  end
+  _G.CSM_2D_CHEAT = nil
+  _G.CSM_2D_SET_TOGGLE = nil
+end
+{$asm}
+</AssemblerScript>
+      <CheatEntries>
+        <CheatEntry>
+          <ID>100</ID>
+          <Description>"=== 1.12013 Unofficial Bugfixes (Check to Enable All 6) ==="</Description>
+          <Options moActivateChildrenAsWell="1" moDeactivateChildrenAsWell="1"/>
+          <GroupHeader>1</GroupHeader>
+          <CheatEntries>
+            <CheatEntry>
+              <ID>1</ID>
+              <Description>"[Fix] Fair Timeouts (Block AI Hijack on Your Timeout) [F6]"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12011 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_ai_parity', 1, {'AITimeout'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_ai_parity', 0, {'AITimeout'}) end
+{$asm}
+</AssemblerScript>
+              <Hotkeys>
+                <Hotkey>
+                  <Action>Toggle Activation</Action>
+                  <Keys>
+                    <Key>117</Key>
+                  </Keys>
+                  <ID>0</ID>
+                </Hotkey>
+              </Hotkeys>
+            </CheatEntry>
+            <CheatEntry>
+              <ID>2</ID>
+              <Description>"[Fix] 2D LOS Shooting Hesitation (Fix Reset-Recoil Freeze Only)"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12011 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_fix_shoot', 1, {'ShootScore'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_fix_shoot', 0, {'ShootScore'}) end
+{$asm}
+</AssemblerScript>
+            </CheatEntry>
+            <CheatEntry>
+              <ID>3</ID>
+              <Description>"[Fix] Record Sniper Kills (Fix 0 Sniper Kills Bug)"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12011 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_fix_sniper', 1, {'CreateStat', 'AddKillMat'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_fix_sniper', 0, {'CreateStat', 'AddKillMat'}) end
+{$asm}
+</AssemblerScript>
+            </CheatEntry>
+            <CheatEntry>
+              <ID>4</ID>
+              <Description>"[Fix] Quick Sim Multi-Man Fights &amp; Trades (Fix maxCount=1)"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12011 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_fix_quicksim', 1, {'QSMulti'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_fix_quicksim', 0, {'QSMulti'}) end
+{$asm}
+</AssemblerScript>
+            </CheatEntry>
+            <CheatEntry>
+              <ID>5</ID>
+              <Description>"[Fix] Wire Up Composure Stat (Resists Tilt for Both Teams)"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12011 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_fix_composure', 1, {'GetMood'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_fix_composure', 0, {'GetMood'}) end
+{$asm}
+</AssemblerScript>
+            </CheatEntry>
+            <CheatEntry>
+              <ID>6</ID>
+              <Description>"[Fix] Cap Skill Growth at 20.0 (Fix 20.5 Over-Clamp)"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12011 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_fix_clamp20', 1, {'ChgSkill'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_fix_clamp20', 0, {'ChgSkill'}) end
+{$asm}
+</AssemblerScript>
+            </CheatEntry>
+          </CheatEntries>
+        </CheatEntry>
+        <CheatEntry>
+          <ID>200</ID>
+          <Description>"=== Anti-Betrayal (Your Team Only, Fair) ==="</Description>
+          <Options moActivateChildrenAsWell="1" moDeactivateChildrenAsWell="1"/>
+          <GroupHeader>1</GroupHeader>
+          <CheatEntries>
+            <CheatEntry>
+              <ID>7</ID>
+              <Description>"[Your Team] Anti-Tilt (Mood &gt;= 80) [F7]"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12011 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_antitilt', 1, {'GetMood'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_antitilt', 0, {'GetMood'}) end
+{$asm}
+</AssemblerScript>
+              <Hotkeys>
+                <Hotkey>
+                  <Action>Toggle Activation</Action>
+                  <Keys>
+                    <Key>118</Key>
+                  </Keys>
+                  <ID>0</ID>
+                </Hotkey>
+              </Hotkeys>
+            </CheatEntry>
+            <CheatEntry>
+              <ID>8</ID>
+              <Description>"[Your Team] No Skill Choke (Skills &gt;= Base) [F8]"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12011 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_nochoke', 1, {'UpdSkills'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_nochoke', 0, {'UpdSkills'}) end
+{$asm}
+</AssemblerScript>
+              <Hotkeys>
+                <Hotkey>
+                  <Action>Toggle Activation</Action>
+                  <Keys>
+                    <Key>119</Key>
+                  </Keys>
+                  <ID>0</ID>
+                </Hotkey>
+              </Hotkeys>
+            </CheatEntry>
+            <CheatEntry>
+              <ID>12</ID>
+              <Description>"[Your Team] Peak Form (All Match Skills = 20) [F5]"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12011 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_peakform', 1, {'UpdSkills'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_peakform', 0, {'UpdSkills'}) end
+{$asm}
+</AssemblerScript>
+              <Hotkeys>
+                <Hotkey>
+                  <Action>Toggle Activation</Action>
+                  <Keys>
+                    <Key>116</Key>
+                  </Keys>
+                  <ID>0</ID>
+                </Hotkey>
+              </Hotkeys>
+            </CheatEntry>
+            <CheatEntry>
+              <ID>13</ID>
+              <Description>"[Your Team] Pro Counter-Strafe &amp; Full Alertness (No Moving Whiffs)"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12011 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_crispaim', 1, {'UpdTmr'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_crispaim', 0, {'UpdTmr'}) end
+{$asm}
+</AssemblerScript>
+            </CheatEntry>
+          </CheatEntries>
+        </CheatEntry>
+        <CheatEntry>
+          <ID>300</ID>
+          <Description>"=== Rage / OP Modes (Your Team Only) ==="</Description>
+          <Options moActivateChildrenAsWell="1" moDeactivateChildrenAsWell="1"/>
+          <GroupHeader>1</GroupHeader>
+          <CheatEntries>
+            <CheatEntry>
+              <ID>9</ID>
+              <Description>"[OP] Instant Kill All Alive Enemies [F9]"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12011 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_nuke', 1, {'UpdTmr'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_nuke', 0, {'UpdTmr'}) end
+{$asm}
+</AssemblerScript>
+              <Hotkeys>
+                <Hotkey>
+                  <Action>Toggle Activation</Action>
+                  <Keys>
+                    <Key>120</Key>
+                  </Keys>
+                  <ID>0</ID>
+                </Hotkey>
+              </Hotkeys>
+            </CheatEntry>
+            <CheatEntry>
+              <ID>10</ID>
+              <Description>"[OP] 1-Hit Kill Enemies (Your Hits = 999 HS) [F10]"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12011 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_onehit', 1, {'AddDmg'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_onehit', 0, {'AddDmg'}) end
+{$asm}
+</AssemblerScript>
+              <Hotkeys>
+                <Hotkey>
+                  <Action>Toggle Activation</Action>
+                  <Keys>
+                    <Key>121</Key>
+                  </Keys>
+                  <ID>0</ID>
+                </Hotkey>
+              </Hotkeys>
+            </CheatEntry>
+            <CheatEntry>
+              <ID>11</ID>
+              <Description>"[OP] God Mode (Your Team Takes 0 Damage) [F11]"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12011 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_god', 1, {'AddDmg'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_god', 0, {'AddDmg'}) end
+{$asm}
+</AssemblerScript>
+              <Hotkeys>
+                <Hotkey>
+                  <Action>Toggle Activation</Action>
+                  <Keys>
+                    <Key>122</Key>
+                  </Keys>
+                  <ID>0</ID>
+                </Hotkey>
+              </Hotkeys>
+            </CheatEntry>
+          </CheatEntries>
+        </CheatEntry>
+        <CheatEntry>
+          <ID>400</ID>
+          <Description>"=== AI Transfer Controls (Anti-Vulture &amp; Freeze) ==="</Description>
+          <Options moDeactivateChildrenAsWell="1"/>
+          <GroupHeader>1</GroupHeader>
+          <CheatEntries>
+            <CheatEntry>
+              <ID>14</ID>
+              <Description>"[Fix] Calm AI Transfer Vultures (Upgrade-Only &amp; Cooldown)"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12013 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_calm_ai_tx', 1, {'RelRatio', 'ProcBids'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_calm_ai_tx', 0, {'RelRatio', 'ProcBids'}) end
+{$asm}
+</AssemblerScript>
+            </CheatEntry>
+            <CheatEntry>
+              <ID>15</ID>
+              <Description>"[Your Team] Block AI Poaching Your Starters (Allows Listed/Benched)"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12013 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_no_poach_me', 1, {'EligTarget', 'RelRatio'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_no_poach_me', 0, {'EligTarget', 'RelRatio'}) end
+{$asm}
+</AssemblerScript>
+            </CheatEntry>
+            <CheatEntry>
+              <ID>16</ID>
+              <Description>"[Toggle] Freeze All AI Transfers (Players &amp; Staff)"</Description>
+              <LastState/>
+              <VariableType>Auto Assembler Script</VariableType>
+              <AssemblerScript>[ENABLE]
+{$lua}
+if syntaxcheck then return end
+if not _G.CSM_2D_SET_TOGGLE then error('Enable the main 1.12013 script first.') end
+_G.CSM_2D_SET_TOGGLE('csm_flag_freeze_ai_tx', 1, {'FillPlayerInt', 'FillStaffInt', 'ProcBids'})
+{$asm}
+
+[DISABLE]
+{$lua}
+if syntaxcheck then return end
+if _G.CSM_2D_SET_TOGGLE then _G.CSM_2D_SET_TOGGLE('csm_flag_freeze_ai_tx', 0, {'FillPlayerInt', 'FillStaffInt', 'ProcBids'}) end
+{$asm}
+</AssemblerScript>
+            </CheatEntry>
+          </CheatEntries>
+        </CheatEntry>
+      </CheatEntries>
+    </CheatEntry>
+  </CheatEntries>
+  <UserdefinedSymbols/>
+</CheatTable>

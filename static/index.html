@@ -398,6 +398,20 @@
           </div>
           <div class="field"><label>Search Player / Team</label><input id="statsFilterQ" type="text" placeholder="Filter by name..." /></div>
         </div>
+        <div class="row-actions" style="margin-top:12px; padding-top:12px; border-top:1px solid var(--border); display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+          <span class="pill pill-blue" title="0.0073*KAST + 0.3591*KPR - 0.5329*DPR + 0.2372*(2.13*KPR+0.42*APR-0.41) + 0.0032*ADR + 0.1587 (CS2: -0.06)">Rating 2.0 Converter (Dave's Formula)</span>
+          <select id="statsRating2Mode" style="width:auto;">
+            <option value="cs2" selected>CS2 Rating 2.0 (-0.06)</option>
+            <option value="csgo">CS:GO Rating 2.0</option>
+          </select>
+          <select id="statsRating2Scope" style="width:auto;">
+            <option value="all" selected>All Seasons</option>
+            <option value="selected">Selected Season Year Only</option>
+          </select>
+          <button id="btnStatsR2Preview" type="button" class="btn btn-sm">Preview Rating 2.0</button>
+          <button id="btnStatsR2Apply" type="button" class="btn btn-sm btn-primary">Convert Save to Rating 2.0</button>
+        </div>
+        <div id="statsRating2Preview" style="display:none; margin-top:10px;"></div>
       </div>
 
       <div class="kpi-grid" id="statsKpiGrid"></div>
@@ -1071,7 +1085,7 @@
               <h3 class="card-title">Complete Bug Root Causes &amp; Decompiled Game Findings</h3>
               <div class="muted" style="font-size:12px;">Unified dossier combining reverse-engineered <span class="mono">Assembly-CSharp.dll</span> mechanics, save-format pitfalls, live impact in this save, and suggested fixes.</div>
             </div>
-            <span id="scFindingsCount" class="pill">23 findings</span>
+            <span id="scFindingsCount" class="pill">25 findings</span>
           </div>
           <div id="scFindingsContainer"></div>
         </div>
@@ -1678,6 +1692,7 @@
         <button class="subtab-btn" data-stsubtab="stGrowth">Growth &amp; Trajectory</button>
         <button class="subtab-btn" data-stsubtab="stMarket">Market Radar</button>
         <button class="subtab-btn" data-stsubtab="stWeapons">Weapon Meta Lab</button>
+        <button class="subtab-btn" data-stsubtab="stTop20Poster">Top 20 Poster Studio</button>
       </div>
 
       <!-- Subtab 1: Career & Club HQ -->
@@ -2227,6 +2242,150 @@
           </div>
         </div>
       </div>
+
+      <!-- Subtab 8: Top 20 Poster Studio -->
+      <div id="stSub-stTop20Poster" class="stsubtab-panel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">HLTV Top 20 Poster Studio (2022–2025 Themes)</h3>
+              <div class="muted" id="tpStatusNote" style="font-size:12px;">Load a save and pick any year &amp; Top 20 / active player to generate, customize, and export crisp PNG cards.</div>
+            </div>
+            <div class="inline-actions">
+              <button id="btnTpResetSave" class="btn btn-sm">Reset to Save Data</button>
+              <button id="btnTpCopyPng" class="btn btn-sm btn-blue">Copy PNG</button>
+              <button id="btnTpExportPng" class="btn btn-sm btn-success">Download PNG (1200×1380)</button>
+              <button id="btnTpExportHd" class="btn btn-sm btn-primary">Download HD (2000×2300)</button>
+            </div>
+          </div>
+
+          <div class="poster-toolbar">
+            <div class="field"><label>Year</label><select id="tpYearSelect" style="width:92px;"></select></div>
+            <div class="field"><label>Filter Player</label><input id="tpPlayerSearch" type="text" placeholder="Search player/team..." style="width:165px;" /></div>
+            <div class="field" style="flex:1;min-width:210px;"><label>Player</label><select id="tpPlayerSelect"></select></div>
+            <div class="field">
+              <label>Top 20 Step</label>
+              <div class="inline-actions">
+                <button id="btnTpPrevRank" class="btn btn-sm" title="Previous Top 20 player">&#9664;</button>
+                <button id="btnTpNextRank" class="btn btn-sm" title="Next Top 20 player">&#9654;</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>Poster Style</label>
+              <select id="tpTheme">
+                <option value="2025" selected>2025 Editorial (Custom BG + Gold)</option>
+                <option value="2024">2024 Luxury (Echo + 1st/2nd/3rd)</option>
+                <option value="2023">2023 Frame (Gold Frame + Medals)</option>
+                <option value="2022">2022 Navy (Steel + 3-Sponsor Bar)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Rating Formula</label>
+              <select id="tpRatingMode">
+                <option value="r2cs2" selected>Rating 2.0 (CS2 -0.06)</option>
+                <option value="r2csgo">Rating 2.0 (CS:GO)</option>
+                <option value="game10">Game In-Save Rating</option>
+              </select>
+            </div>
+            <div class="field"><label>Accent</label><input id="tpAccentColor" type="color" value="#f0be6d" style="width:48px;padding:2px;height:32px;" /></div>
+          </div>
+        </div>
+
+        <div class="poster-studio-layout">
+          <div class="card poster-preview-wrap">
+            <canvas id="tpCanvas" width="1200" height="1380"></canvas>
+          </div>
+
+          <div class="card poster-editor-panel">
+            <div class="subcard">
+              <div class="subcard-title">Custom Images (Drop PNG/JPG or Ctrl+V Portrait)</div>
+              <div class="poster-upload-row">
+                <div class="poster-dropzone" id="tpPortDrop">
+                  <div style="font-weight:700;font-size:12px;">Player Cutout / Portrait</div>
+                  <div class="muted" style="font-size:11px;">Transparent PNG, photo, URL, or Ctrl+V</div>
+                  <div class="inline-actions" style="margin-top:6px;">
+                    <input id="tpPortFile" type="file" accept="image/*" style="max-width:190px;font-size:11px;" />
+                    <button id="btnTpClearPort" class="btn btn-sm">Clear</button>
+                  </div>
+                  <div class="inline-actions" style="margin-top:6px;">
+                    <input id="tpPortUrl" type="url" placeholder="https://... (portrait PNG/JPG link)" style="flex:1;min-width:150px;font-size:11.5px;" />
+                    <button id="btnTpLoadPortUrl" class="btn btn-sm btn-blue">Load URL</button>
+                  </div>
+                </div>
+                <div class="poster-dropzone" id="tpBgDrop">
+                  <div style="font-weight:700;font-size:12px;">Custom Background Image (2025 / Arena)</div>
+                  <div class="muted" style="font-size:11px;">Full-bleed stage photo or URL (optional)</div>
+                  <div class="inline-actions" style="margin-top:6px;">
+                    <input id="tpBgFile" type="file" accept="image/*" style="max-width:190px;font-size:11px;" />
+                    <button id="btnTpClearBg" class="btn btn-sm">Clear</button>
+                  </div>
+                  <div class="inline-actions" style="margin-top:6px;">
+                    <input id="tpBgUrl" type="url" placeholder="https://... (background image link)" style="flex:1;min-width:150px;font-size:11.5px;" />
+                    <button id="btnTpLoadBgUrl" class="btn btn-sm btn-blue">Load URL</button>
+                  </div>
+                </div>
+              </div>
+              <div class="poster-mini-grid" style="margin-top:8px;">
+                <div class="field"><label>Portrait Scale</label><input id="tpPortScale" type="range" min="0.4" max="2.4" step="0.02" value="1.0" /></div>
+                <div class="field"><label>Portrait X</label><input id="tpPortX" type="range" min="-260" max="260" step="2" value="0" /></div>
+                <div class="field"><label>Portrait Y</label><input id="tpPortY" type="range" min="-260" max="260" step="2" value="0" /></div>
+                <div class="field"><label>Soft Feather</label><input id="tpPortFeather" type="range" min="0" max="0.6" step="0.02" value="0.25" /></div>
+                <div class="field"><label>BG Opacity</label><input id="tpBgOpacity" type="range" min="0.1" max="1.0" step="0.02" value="0.62" /></div>
+                <div class="field"><label>BG Darkness</label><input id="tpBgDarkness" type="range" min="0" max="0.9" step="0.02" value="0.45" /></div>
+                <div class="field"><label>BG Blur (px)</label><input id="tpBgBlur" type="range" min="0" max="16" step="1" value="0" /></div>
+                <label class="checkbox-row" style="font-size:11.5px;align-self:end;padding-bottom:6px;"><input id="tpUseCustomBg" type="checkbox" checked /><span>Use Custom BG</span></label>
+                <label class="checkbox-row" style="font-size:11.5px;align-self:end;padding-bottom:6px;"><input id="tpShowSilhouette" type="checkbox" checked /><span>Placeholder Silhouette</span></label>
+                <label class="checkbox-row" style="font-size:11.5px;align-self:end;padding-bottom:6px;"><input id="tpEcho2024" type="checkbox" checked /><span>2024 B&amp;W Echo</span></label>
+              </div>
+            </div>
+
+            <div class="subcard" style="margin-top:10px;">
+              <div class="subcard-title">Identity, Rank &amp; Branding</div>
+              <div class="poster-mini-grid">
+                <div class="field"><label>Rank #</label><input id="tpRank" type="number" min="1" max="99" value="1" /></div>
+                <div class="field"><label>Poster Year</label><input id="tpYearLabel" type="number" min="2010" max="2100" value="2026" /></div>
+                <div class="field"><label>Nickname</label><input id="tpNickname" type="text" /></div>
+                <div class="field"><label>Real Name</label><input id="tpRealName" type="text" placeholder="Optional full name..." /></div>
+                <div class="field"><label>Age</label><input id="tpAge" type="number" min="14" max="60" value="20" /></div>
+                <div class="field"><label>Flag (ISO2)</label><input id="tpNationIso2" type="text" maxlength="4" placeholder="e.g. UA, DK, RU" /></div>
+                <div class="field" style="grid-column:span 2;"><label>Team(s)</label><input id="tpTeams" type="text" placeholder="e.g. Team Spirit or Cloud9 • Gambit" /></div>
+                <div class="field"><label>Footer Title</label><input id="tpFooterBrand" type="text" value="HLTV TOP 20" /></div>
+                <div class="field"><label>Sponsors (| separated)</label><input id="tpSponsorsText" type="text" value="CSTV | 1XBET | Skin.Club" /></div>
+              </div>
+            </div>
+
+            <div class="subcard" style="margin-top:10px;">
+              <div class="subcard-title">Awards &amp; Event Placings (One Event Per Line)</div>
+              <div class="poster-area-grid">
+                <div class="field"><label>MVP Awards</label><textarea id="tpMvpsText" rows="3"></textarea></div>
+                <div class="field"><label>EVP Awards</label><textarea id="tpEvpsText" rows="3"></textarea></div>
+                <div class="field"><label>1st Places</label><textarea id="tpFirstText" rows="3"></textarea></div>
+                <div class="field"><label>2nd Places</label><textarea id="tpSecondText" rows="3"></textarea></div>
+                <div class="field"><label>3rd Places</label><textarea id="tpThirdText" rows="3"></textarea></div>
+              </div>
+            </div>
+
+            <div class="subcard" style="margin-top:10px;">
+              <div class="subcard-title">Personal Stat Bars</div>
+              <div class="poster-mini-grid">
+                <div class="field"><label>KPR</label><input id="tpStatKpr" type="number" step="0.01" /></div>
+                <div class="field"><label>Surviving %</label><input id="tpStatSurviving" type="number" step="0.1" /></div>
+                <div class="field"><label>ADR</label><input id="tpStatAdr" type="number" step="0.1" /></div>
+                <div class="field"><label>Impact (22-24)</label><input id="tpStatImpact" type="number" step="0.01" /></div>
+                <div class="field"><label>KAST %</label><input id="tpStatKast" type="number" step="0.1" /></div>
+                <div class="field"><label>Multi-Kills % (25)</label><input id="tpStatMulti" type="number" step="0.1" /></div>
+                <div class="field"><label>Round Swing % (25)</label><input id="tpStatSwing" type="number" step="0.01" /></div>
+                <div class="field"><label>Rating</label><input id="tpStatRating" type="number" step="0.01" /></div>
+              </div>
+            </div>
+
+            <div class="subcard" style="margin-top:10px;">
+              <div class="subcard-title">Notable Stats Bullets (One Bullet Per Line, Splits Into 2 Columns)</div>
+              <textarea id="tpNotableText" rows="8" style="width:100%;font-size:12px;"></textarea>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 
@@ -2508,5 +2667,6 @@
   <div class="toast-stack" id="toastStack"></div>
   <script src="/app.js"></script>
   <script src="/studio_addons.js"></script>
+  <script src="/top20_poster.js"></script>
 </body>
 </html>

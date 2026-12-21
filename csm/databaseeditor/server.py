@@ -165,6 +165,17 @@ class DatabaseRequestHandler(BaseHTTPRequestHandler):
                 return _json_response(self, HTTPStatus.OK, WORKSPACE.get_balance_and_analysis())
             if path == "/api/mod/weapons":
                 return _json_response(self, HTTPStatus.OK, WORKSPACE.get_weapons_and_analysis())
+            if path == "/api/mod/weapons/export":
+                if not WORKSPACE.weapons_data:
+                    return _json_response(self, HTTPStatus.BAD_REQUEST, {"error": "No Weapons pack loaded."})
+                payload = json.dumps(WORKSPACE.weapons_data, ensure_ascii=False, indent=2).encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="weapons.json"')
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
             if path == "/api/god-mode/state":
                 return _json_response(self, HTTPStatus.OK, WORKSPACE.get_god_mode_state())
 
@@ -268,6 +279,10 @@ class DatabaseRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/mod/weapons/scale":
                 wt = int(body["weaponType"]) if body.get("weaponType") not in (None, "") else None
                 return _json_response(self, HTTPStatus.OK, WORKSPACE.batch_scale_weapons(body["action"], wt, float(body.get("pct", 10.0))))
+            if path == "/api/mod/weapons/preset":
+                return _json_response(self, HTTPStatus.OK, WORKSPACE.apply_weapon_preset(str(body["preset"])))
+            if path == "/api/mod/weapons/import-csv":
+                return _json_response(self, HTTPStatus.OK, WORKSPACE.import_weapons_csv(str(body["csvText"]), str(body.get("mode") or "cs2_pro_calibrated")))
             if path == "/api/mod/weapons/save":
                 return _json_response(self, HTTPStatus.OK, WORKSPACE.save_weapons(body.get("newPackName")))
 

@@ -723,6 +723,209 @@ function populatePlayerSearchSelect(selectEl, q = "", excludeId = 0, preferredId
     : `<option value="">No matching players</option>`;
 }
 
+const SKILL_ENGINE_GUIDE_112003 = [
+  { key: "rifles", label: "Rifles", tier: "S", cls: "ok", qsNote: "50% of shot-1 aim weighting on rifles", e2dNote: "50% shot-1 aim weighting (>70% of gun rounds)" },
+  { key: "crosshairPlacement", label: "Crosshair Placement", tier: "S", cls: "ok", qsNote: "50% of shot-1 aim weighting on all guns", e2dNote: "50% shot-1 aim + 26-30% of holding duels" },
+  { key: "reactions", label: "Reactions", tier: "S (QS) / B (2D)", cls: "ok", qsNote: "First-shot speed (0.10-0.15s vs 0.13-0.22s)", e2dNote: "AddReactionTime flatlined ~0.10s avg; flash/spot minor" },
+  { key: "consistency", label: "Consistency", tier: "S", cls: "ok", qsNote: "One-sided [0.5-1.0x] floor; stops skill drops", e2dNote: "Stops round-by-round downward skill swings" },
+  { key: "sprayControl", label: "Spray Control", tier: "A", cls: "info", qsNote: "Up to 50% of follow-up spray bullets", e2dNote: "Follow-up spray accuracy when burst/spray continues" },
+  { key: "snipers", label: "Snipers", tier: "Special", cls: "warn", qsNote: "50% shot-1 aim on AWP/Scout (dedicated AWPer)", e2dNote: "50% shot-1 aim on AWP/Scout (dedicated AWPer)" },
+  { key: "movement", label: "Movement", tier: "A (2D) / Low (QS)", cls: "info", qsNote: "Recoil on stop; cover roll still overwritten", e2dNote: "80% running-accuracy weight + stop recoil + flash dodge" },
+  { key: "decisions", label: "Decisions", tier: "A (2D) / IGL", cls: "info", qsNote: "25% IGL team decision power; cover overwritten", e2dNote: "60% corner clearing, 40-50% spotting/hold, stick defuse" },
+  { key: "overview", label: "Overview", tier: "A (2D) / IGL", cls: "info", qsNote: "Site stack read + IGL team decision power", e2dNote: "Spotting checks, flank awareness, 20-40% hold/clear" },
+  { key: "flicks", label: "Flicks", tier: "B (2D) / 0 (QS)", cls: "info", qsNote: "0% in Quick Sim (isMoving stays false)", e2dNote: "Fixed in 1.12002! Up to 30% aim share vs moving targets" },
+  { key: "tracking", label: "Tracking", tier: "B (2D) / 0 (QS)", cls: "info", qsNote: "0% in Quick Sim (isMoving stays false)", e2dNote: "Up to 30% aim share when tracking moving targets" },
+  { key: "leadership", label: "Leadership", tier: "IGL Tax", cls: "warn", qsNote: "Team cohesion + IGL power (IGL gets -10% aim!)", e2dNote: "Team cohesion + IGL power (IGL gets -10% aim!)" },
+  { key: "utility", label: "Utility", tier: "B (2D) / 0 (QS)", cls: "info", qsNote: "0% in Quick Sim (loc1/loc2 utility = 0)", e2dNote: "Controls smoke/flash/molly throw accuracy & timing" },
+  { key: "teamwork", label: "Teamwork", tier: "B", cls: "info", qsNote: "Weapon drop priority & misc buy budget", e2dNote: "20% corner-clear teamwork + drop/weapon sharing" },
+  { key: "pistols", label: "Pistols", tier: "B", cls: "info", qsNote: "50% shot-1 aim on pistol/eco rounds (~15%)", e2dNote: "50% shot-1 aim on pistol/eco rounds" },
+  { key: "smgs", label: "SMGs", tier: "C", cls: "info", qsNote: "Low frequency (forces usually buy rifles/pistols)", e2dNote: "Low frequency (forces usually buy rifles/pistols)" },
+  { key: "aggression", label: "Aggression", tier: "Trait", cls: "warn", qsNote: "Excluded from avg skill; shifts save threshold", e2dNote: "Pushing/peeking/knife tendencies; not aim quality" },
+  { key: "composure", label: "Composure", tier: "DEAD", cls: "err", qsNote: "0 match-engine reads anywhere in 1.12003", e2dNote: "0 match-engine reads anywhere (purely UI/IGL label)" },
+];
+
+const ROLE_PROFILES_112003 = [
+  { id: 0, side: "T", name: "Entry", trains: "+35%: Xhair, Reactions, Flicks | Decisions, Teamwork", qs: { rifles: 0.25, crosshairPlacement: 0.25, reactions: 0.22, consistency: 0.14, sprayControl: 0.10, aggression: 0.04 }, e2d: { rifles: 0.24, crosshairPlacement: 0.22, consistency: 0.12, sprayControl: 0.11, movement: 0.10, decisions: 0.08, reactions: 0.06, flicks: 0.04, aggression: 0.03 } },
+  { id: 1, side: "T", name: "Lurker", trains: "+35%: Movement, Tracking, Spray | Decisions (Composure dead)", qs: { rifles: 0.28, crosshairPlacement: 0.26, reactions: 0.16, consistency: 0.16, sprayControl: 0.11, decisions: 0.03 }, e2d: { rifles: 0.22, crosshairPlacement: 0.20, decisions: 0.16, overview: 0.11, consistency: 0.11, movement: 0.08, sprayControl: 0.07, tracking: 0.03, flicks: 0.02 } },
+  { id: 2, side: "T", name: "Closer", trains: "+35%: Xhair, Tracking, Movement | Overview (Composure dead)", qs: { rifles: 0.28, crosshairPlacement: 0.26, reactions: 0.16, consistency: 0.16, sprayControl: 0.11, decisions: 0.03 }, e2d: { rifles: 0.23, crosshairPlacement: 0.22, consistency: 0.13, decisions: 0.13, sprayControl: 0.10, movement: 0.07, overview: 0.06, reactions: 0.04, tracking: 0.02 } },
+  { id: 3, side: "T", name: "Midrounder", trains: "+35%: Spray, Flicks, Tracking | Overview, Decisions", qs: { rifles: 0.26, crosshairPlacement: 0.25, reactions: 0.17, consistency: 0.14, sprayControl: 0.10, overview: 0.04, decisions: 0.04 }, e2d: { rifles: 0.21, crosshairPlacement: 0.20, decisions: 0.14, overview: 0.11, consistency: 0.11, sprayControl: 0.09, utility: 0.06, movement: 0.05, flicks: 0.03 } },
+  { id: 4, side: "T", name: "Roamer (Attack)", trains: "+35%: Xhair, Reactions, Spray | Decisions (Composure dead)", qs: { rifles: 0.26, crosshairPlacement: 0.25, reactions: 0.20, consistency: 0.14, sprayControl: 0.11, aggression: 0.04 }, e2d: { rifles: 0.23, crosshairPlacement: 0.22, consistency: 0.12, sprayControl: 0.11, movement: 0.10, reactions: 0.07, decisions: 0.07, flicks: 0.04, tracking: 0.02, aggression: 0.02 } },
+  { id: 5, side: "CT", name: "Anchor", trains: "+35%: Xhair, Reactions, Flicks | Mental bugged (-35% Dec/TW)", qs: { rifles: 0.27, crosshairPlacement: 0.27, reactions: 0.18, consistency: 0.15, sprayControl: 0.11, pistols: 0.02 }, e2d: { rifles: 0.22, crosshairPlacement: 0.22, sprayControl: 0.12, consistency: 0.12, decisions: 0.11, utility: 0.08, overview: 0.06, reactions: 0.04, flicks: 0.03 } },
+  { id: 6, side: "CT", name: "Rotator", trains: "+35%: Xhair, Reactions, Movement | Mental bugged (-35% Dec/TW)", qs: { rifles: 0.26, crosshairPlacement: 0.26, reactions: 0.18, consistency: 0.14, sprayControl: 0.10, overview: 0.03, decisions: 0.03 }, e2d: { rifles: 0.22, crosshairPlacement: 0.21, consistency: 0.12, movement: 0.11, decisions: 0.10, sprayControl: 0.09, overview: 0.06, flicks: 0.05, reactions: 0.04 } },
+  { id: 7, side: "CT", name: "Mid", trains: "+35%: Xhair, Tracking, Movement | Overview, Decisions", qs: { rifles: 0.26, crosshairPlacement: 0.26, reactions: 0.20, consistency: 0.15, sprayControl: 0.10, overview: 0.03 }, e2d: { rifles: 0.22, crosshairPlacement: 0.22, consistency: 0.12, reactions: 0.08, sprayControl: 0.09, overview: 0.08, decisions: 0.08, movement: 0.06, tracking: 0.05 } },
+  { id: 8, side: "CT", name: "Roamer (Defense)", trains: "+35%: Xhair, Reactions, Spray | Decisions (Composure dead)", qs: { rifles: 0.26, crosshairPlacement: 0.25, reactions: 0.20, consistency: 0.14, sprayControl: 0.11, aggression: 0.04 }, e2d: { rifles: 0.23, crosshairPlacement: 0.22, consistency: 0.12, sprayControl: 0.11, movement: 0.10, reactions: 0.07, decisions: 0.07, flicks: 0.04, tracking: 0.02, aggression: 0.02 } },
+];
+
+function computeRoleComfortPenalty(comfort) {
+  const c = Math.max(1, Math.min(10, Number(comfort || 5)));
+  if (c >= 10) return 0;
+  return Number((1.5 - ((c - 1) / 8) * 1.4).toFixed(2));
+}
+
+function computePlayerRoleMatch(skills, comforts, mode = "2d") {
+  const g = (k) => Math.max(1, Math.min(20.5, Number(skills?.[k] ?? 10)));
+  const mainWeapon = Math.max(g("rifles"), g("snipers"));
+  const meta2d =
+    mainWeapon * 0.24 +
+    g("crosshairPlacement") * 0.22 +
+    g("consistency") * 0.12 +
+    g("sprayControl") * 0.10 +
+    g("decisions") * 0.10 +
+    g("movement") * 0.08 +
+    g("reactions") * 0.06 +
+    g("flicks") * 0.03 +
+    g("tracking") * 0.02 +
+    g("overview") * 0.02 +
+    g("utility") * 0.01;
+  const metaQs =
+    mainWeapon * 0.27 +
+    g("crosshairPlacement") * 0.26 +
+    g("reactions") * 0.18 +
+    g("consistency") * 0.14 +
+    g("sprayControl") * 0.10 +
+    g("movement") * 0.03 +
+    g("overview") * 0.01 +
+    g("decisions") * 0.01;
+  const trueMeta = Number((mode === "qs" ? metaQs : meta2d).toFixed(2));
+  const raw18 = Number((SKILL_ENGINE_GUIDE_112003.reduce((s, r) => s + g(r.key), 0) / 18).toFixed(2));
+
+  const awpScore =
+    mode === "qs"
+      ? g("snipers") * 0.36 + g("crosshairPlacement") * 0.28 + g("reactions") * 0.20 + g("consistency") * 0.14 + g("movement") * 0.02
+      : g("snipers") * 0.34 + g("crosshairPlacement") * 0.26 + g("consistency") * 0.14 + g("flicks") * 0.10 + g("reactions") * 0.08 + g("movement") * 0.05 + g("decisions") * 0.03;
+  const awpPct = Math.max(0, Math.min(100, Math.round((awpScore / 20) * 100)));
+
+  const iglScore = g("leadership") * 0.40 + g("overview") * 0.25 + g("decisions") * 0.25 + g("teamwork") * 0.10;
+  const iglPct = Math.max(0, Math.min(100, Math.round((iglScore / 20) * 100)));
+  const coreAim = (mainWeapon + g("crosshairPlacement") + g("sprayControl") + g("reactions")) / 4;
+  const iglTaxLoss = Number((coreAim * 0.10).toFixed(2));
+  const isFraggerTrap = coreAim >= 14.5;
+
+  const positions = ROLE_PROFILES_112003.map((rp) => {
+    const w = mode === "qs" ? rp.qs : rp.e2d;
+    let statScore = 0;
+    Object.entries(w).forEach(([k, wt]) => {
+      statScore += g(k) * wt;
+    });
+    const comfort = Math.max(1, Math.min(10, Math.round(Number(comforts?.[String(rp.id)] ?? 5))));
+    const pen = computeRoleComfortPenalty(comfort);
+    const eff = Math.max(0, Math.min(20, Number((statScore - pen).toFixed(2))));
+    const pct = Math.max(0, Math.min(100, Math.round((eff / 20) * 100)));
+    return { ...rp, comfort, pen, statScore: Number(statScore.toFixed(2)), eff, pct };
+  });
+
+  const tRoles = positions.filter((r) => r.side === "T").sort((a, b) => b.eff - a.eff || b.comfort - a.comfort);
+  const ctRoles = positions.filter((r) => r.side === "CT").sort((a, b) => b.eff - a.eff || b.comfort - a.comfort);
+  return { trueMeta, raw18, awpScore: Number(awpScore.toFixed(2)), awpPct, iglScore: Number(iglScore.toFixed(2)), iglPct, iglTaxLoss, isFraggerTrap, coreAim: Number(coreAim.toFixed(2)), tRoles, ctRoles };
+}
+
+function renderPlayerRoleMatchPanel() {
+  const host = $("pRoleMatchBody");
+  if (!host) return;
+  const root = $("playerEditorBody");
+  const skills = {};
+  root.querySelectorAll(".p-skill").forEach((inp) => {
+    skills[inp.dataset.key] = Number(inp.value || 10);
+  });
+  const comforts = {};
+  root.querySelectorAll(".p-role-comfort").forEach((inp) => {
+    comforts[inp.dataset.pos] = Number(inp.value || 5);
+  });
+  const mode = $("pRoleMatchMode")?.value || "2d";
+  const m = computePlayerRoleMatch(skills, comforts, mode);
+
+  const barColor = (pct) => (pct >= 82 ? "#22c55e" : pct >= 68 ? "#38bdf8" : pct >= 52 ? "#f59e0b" : "#ef4444");
+  const renderRoleList = (rows) =>
+    rows
+      .map((r, idx) => {
+        const comfBadge = r.comfort >= 10
+          ? `<span class="tag-pill ok">Comf 10 (0 pen)</span>`
+          : `<span class="tag-pill ${r.comfort >= 7 ? "warn" : "err"}">Comf ${r.comfort} (-${r.pen.toFixed(2)})</span>`;
+        const bestBadge = idx === 0 ? `<span class="tag-pill ok">BEST</span>` : "";
+        return `
+          <div class="rm-row">
+            <div class="rm-row-head">
+              <div><strong>${escapeHtml(r.name)}</strong> ${bestBadge} ${comfBadge}</div>
+              <div class="mono"><strong>${r.pct}%</strong> <span class="muted">(${r.eff.toFixed(2)}/20)</span></div>
+            </div>
+            <div class="rm-track"><div class="rm-fill" style="width:${r.pct}%;background:${barColor(r.pct)};"></div></div>
+            <div class="rm-row-meta">${escapeHtml(r.trains)}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+  const iglPill = m.isFraggerTrap
+    ? `<span class="tag-pill err">Fragger Tax: -${m.iglTaxLoss} aim</span>`
+    : `<span class="tag-pill ok">Safe IGL (-${m.iglTaxLoss} aim)</span>`;
+  const awpRec = m.awpPct >= 78 ? "Primary AWP" : m.awpPct >= 62 ? "2nd AWP" : "Rifler";
+  const bestT = m.tRoles[0];
+  const bestCT = m.ctRoles[0];
+
+  const guideRows = SKILL_ENGINE_GUIDE_112003.map(
+    (s) => `
+      <tr>
+        <td><strong>${escapeHtml(s.label)}</strong></td>
+        <td><span class="tag-pill ${escapeHtml(s.cls)}">${escapeHtml(s.tier)}</span></td>
+        <td class="mono">${Number(skills[s.key] ?? 10).toFixed(1)}</td>
+        <td>${escapeHtml(s.qsNote)}</td>
+        <td>${escapeHtml(s.e2dNote)}</td>
+      </tr>
+    `
+  ).join("");
+
+  host.innerHTML = `
+    <div class="rm-kpi-grid">
+      <div class="rm-kpi">
+        <div class="rm-kpi-label">True Meta Rating</div>
+        <div class="rm-kpi-val">${m.trueMeta} <span class="muted" style="font-size:11px;font-weight:500;">/ 20</span></div>
+        <div class="rm-kpi-sub">18-Skill Avg: ${m.raw18} (excludes dead Composure)</div>
+      </div>
+      <div class="rm-kpi">
+        <div class="rm-kpi-label">Best T-Side Role</div>
+        <div class="rm-kpi-val">${bestT ? escapeHtml(bestT.name) : "-"}</div>
+        <div class="rm-kpi-sub">${bestT ? `${bestT.pct}% fit (Comf ${bestT.comfort})` : ""}</div>
+      </div>
+      <div class="rm-kpi">
+        <div class="rm-kpi-label">Best CT-Side Role</div>
+        <div class="rm-kpi-val">${bestCT ? escapeHtml(bestCT.name) : "-"}</div>
+        <div class="rm-kpi-sub">${bestCT ? `${bestCT.pct}% fit (Comf ${bestCT.comfort})` : ""}</div>
+      </div>
+      <div class="rm-kpi">
+        <div class="rm-kpi-label">AWP Fit</div>
+        <div class="rm-kpi-val">${m.awpPct}% <span class="tag-pill ${m.awpPct >= 78 ? "ok" : m.awpPct >= 62 ? "info" : "warn"}">${awpRec}</span></div>
+        <div class="rm-kpi-sub">Snipers ${Number(skills.snipers ?? 10).toFixed(1)} · Xhair ${Number(skills.crosshairPlacement ?? 10).toFixed(1)}</div>
+      </div>
+      <div class="rm-kpi">
+        <div class="rm-kpi-label">IGL Fit</div>
+        <div class="rm-kpi-val">${m.iglPct}% ${iglPill}</div>
+        <div class="rm-kpi-sub">IGL silently applies -10% to all 10 aim/gun skills</div>
+      </div>
+    </div>
+    <div class="rm-cols">
+      <div class="rm-side-box">
+        <div class="rm-side-title">T-Side Positions (Meta Fit - Comfort Penalty)</div>
+        ${renderRoleList(m.tRoles)}
+      </div>
+      <div class="rm-side-box">
+        <div class="rm-side-title">CT-Side Positions (Meta Fit - Comfort Penalty)</div>
+        ${renderRoleList(m.ctRoles)}
+      </div>
+    </div>
+    <details class="rm-guide-details">
+      <summary>18-Stat Engine Impact Guide (CS Manager 1.12003 — Quick Sim vs 2D Engine)</summary>
+      <div class="table-wrap" style="max-height:300px;margin-top:6px;">
+        <table class="rm-stat-table">
+          <thead>
+            <tr><th>Skill</th><th>Tier</th><th>Val</th><th>Quick Sim Impact</th><th>2D Match Engine Impact</th></tr>
+          </thead>
+          <tbody>${guideRows}</tbody>
+        </table>
+      </div>
+    </details>
+  `;
+}
+
 async function openPlayerEditor(playerId) {
   await ensureAllPlayersCached();
   state.selectedPlayerId = playerId;
@@ -867,6 +1070,19 @@ async function openPlayerEditor(playerId) {
     </div>
 
     <div class="subcard">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+        <div class="subcard-title" style="margin:0;">Role Matching Meter (1.12003 Engine Fit)</div>
+        <div class="inline-actions">
+          <select id="pRoleMatchMode" style="width:auto;padding:4px 8px;font-size:12px;">
+            <option value="2d" selected>2D Match Engine (1.12003)</option>
+            <option value="qs">Quick Sim (1.12003)</option>
+          </select>
+        </div>
+      </div>
+      <div id="pRoleMatchBody"></div>
+    </div>
+
+    <div class="subcard">
       <div class="subcard-title">Contract (${escapeHtml(data.teamName)})</div>
       ${contractHtml}
     </div>
@@ -982,7 +1198,14 @@ async function openPlayerEditor(playerId) {
 
   $("btnPAll20").addEventListener("click", () => {
     $("playerEditorBody").querySelectorAll(".p-skill, .p-pot").forEach((i) => (i.value = "20"));
+    renderPlayerRoleMatchPanel();
   });
+
+  $("pRoleMatchMode")?.addEventListener("change", renderPlayerRoleMatchPanel);
+  $("playerEditorBody").querySelectorAll(".p-skill, .p-role-comfort").forEach((inp) => {
+    inp.addEventListener("input", renderPlayerRoleMatchPanel);
+  });
+  renderPlayerRoleMatchPanel();
 
   // Relations wiring for selected player
   const rels = data.relationships || [];
@@ -2333,6 +2556,7 @@ function renderStatsPlayersTable() {
       const kdCls = p.kd >= 1.1 ? "stat-good" : p.kd < 0.95 ? "stat-bad" : "";
       const diffSign = p.kDiff > 0 ? `+${p.kDiff}` : String(p.kDiff);
       const okod = `${p.openingKills}-${p.openingDeaths}`;
+      const ratTitle = `Saved: ${Number(p.rating || 0).toFixed(3)} | Dave R2.0 (CS:GO): ${Number(p.r2Csgo || 0).toFixed(3)} | CS2 (-0.06): ${Number(p.r2Cs2 || 0).toFixed(3)} | Est. KAST: ${Number(p.kastEst || 0).toFixed(1)}% | Impact: ${Number(p.impact || 0).toFixed(2)}`;
       return `
         <tr data-pid="${p.playerId}">
           <td class="muted">${idx + 1}</td>
@@ -2340,7 +2564,7 @@ function renderStatsPlayersTable() {
           <td>${escapeHtml(p.teamName)}</td>
           <td>${p.age}</td>
           <td>${p.avgSkill}</td>
-          <td class="${rCls}">${p.rating.toFixed(2)}</td>
+          <td class="${rCls}" title="${escapeHtml(ratTitle)}">${p.rating.toFixed(2)}</td>
           <td>${p.matches} <span class="muted">(${p.matchesWon}-${p.matchesLost})</span></td>
           <td>${p.mapsPlayed}</td>
           <td>${p.rounds}</td>
@@ -4142,7 +4366,7 @@ function renderShowcaseFindings() {
           return `<div class="bug-cause-card ${sevCls}">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
               <div class="bug-cause-title">${escapeHtml(it.title)}</div>
-              <span class="tag-pill ${it.severity === "critical" ? "err" : it.severity === "high" ? "warn" : "info"}">${sevLbl}</span>
+              <span class="tag-pill ${it.severity === "critical" ? "err" : it.severity === "high" ? "warn" : it.severity === "fixed" ? "ok" : "info"}">${sevLbl}</span>
             </div>
             <div class="bug-cause-sym mono">${escapeHtml(it.symbol)}</div>
             <div style="font-size:11.5px;color:#cbd5e1;margin-bottom:5px;"><strong>Save Impact:</strong> ${escapeHtml(it.liveImpact)}</div>
@@ -4219,7 +4443,7 @@ async function copyShowcaseMarkdown() {
     `- **18-Skill OLS (R²=${ols.r2 || 0}, n=${ols.n || 0})**: ${deadList || "n/a"}`,
     `- **Unbuyable Weapons (${wa.unbuyableCount || 0}/${wa.totalWeapons || 0})**: ${(wa.unbuyableWeapons || []).map((w) => w.name).join(", ") || "None"}`,
     ``,
-    `## 6. Documented Engine Root Causes & Findings (23 Findings)`,
+    `## 6. Documented Engine Root Causes & Findings (${(d.findings || []).reduce((acc, sec) => acc + (sec.items || []).length, 0)} Findings)`,
     ...(d.findings || []).flatMap((sec) => [
       `### ${sec.category}`,
       ...(sec.items || []).map(

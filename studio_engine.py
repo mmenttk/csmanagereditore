@@ -40,6 +40,7 @@ _MUTABLE_KEYS = (
     "emails",
     "weapons",
     "sponsors",
+    "playerCareerStats",
 )
 
 _SKILL_BY_ID = {s["id"]: s for s in gd.PLAYER_SKILLS}
@@ -63,6 +64,20 @@ _BID_STATUS_LABELS = {
 }
 _URGENCY_LABELS = {0: "High", 1: "Medium", 2: "Low", 3: "Backup"}
 _ROLE_INTEREST_LABELS = {0: "Any", 1: "IGL", 2: "Sniper", 3: "Rifler"}
+
+_NATION_ISO2 = {
+    1: "AF", 2: "AL", 3: "DZ", 4: "AD", 5: "AR", 6: "AM", 7: "AU", 8: "AT", 9: "AZ", 10: "BH",
+    11: "BD", 12: "BY", 13: "BE", 14: "BO", 15: "BA", 16: "BR", 17: "BG", 18: "CA", 19: "CL", 20: "CN",
+    21: "CO", 22: "CR", 23: "HR", 24: "CU", 25: "CY", 26: "CZ", 27: "DK", 28: "EC", 29: "EG", 30: "ER",
+    31: "EE", 32: "ET", 33: "FI", 34: "FR", 35: "GE", 36: "DE", 37: "GH", 38: "GR", 39: "HN", 40: "HU",
+    41: "IS", 42: "IN", 43: "ID", 44: "IR", 45: "IQ", 46: "IE", 47: "IL", 48: "IT", 49: "JP", 50: "JO",
+    51: "KZ", 52: "KE", 53: "LV", 54: "LI", 55: "LT", 56: "LU", 57: "MY", 58: "MT", 59: "MX", 60: "MD",
+    61: "MC", 62: "MN", 63: "ME", 64: "MA", 65: "NP", 66: "NL", 67: "NZ", 68: "NG", 69: "MK", 70: "NO",
+    71: "OM", 72: "PK", 73: "PS", 74: "PA", 75: "PY", 76: "PE", 77: "PH", 78: "PL", 79: "PT", 80: "QA",
+    81: "RO", 82: "RU", 83: "SA", 84: "RS", 85: "SG", 86: "SK", 87: "SI", 88: "SO", 89: "ZA", 90: "KR",
+    91: "ES", 92: "LK", 93: "SE", 94: "CH", 95: "SY", 96: "TH", 97: "TN", 98: "TR", 99: "UA", 100: "AE",
+    101: "GB", 102: "US", 103: "UY", 104: "UZ", 105: "VE", 106: "VN", 107: "GT", 108: "XK", 109: "LB",
+}
 
 
 def _player_potential_avg(player: dict[str, Any]) -> float:
@@ -2105,6 +2120,156 @@ class StudioSession(SaveSession):
             "emailsRemoved": emails_removed,
         }
 
+    def convert_ratings_to_r2(
+        self,
+        mode: str = "cs2",
+        year: int | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Convert playerCareerStats.accumulativeRating to HLTV Rating 2.0 (Dave's formula)."""
+        if self.data is None:
+            raise RuntimeError("No save file is currently loaded.")
+        mode_n = str(mode or "cs2").strip().lower()
+        if mode_n not in ("cs2", "csgo"):
+            raise ValueError(f"Invalid Rating 2.0 mode: {mode_n} (expected 'cs2' or 'csgo')")
+
+        yr_filter: int | None = None
+        if year is not None and int(year) > 0:
+            yr_filter = int(year)
+
+        pcs_rows = self.data.get("playerCareerStats", {}).get("playerCareerStats", [])
+        rows_scanned = 0
+        updates: list[tuple[dict[str, Any], float]] = []
+        agg_by_pid: dict[int, dict[str, Any]] = {}
+
+        total_matches = 0
+        total_old_acc = 0.0
+        total_new_acc = 0.0
+
+        for row in pcs_rows:
+            rows_scanned += 1
+            ryear = int(row.get("year", 0) or 0)
+            if yr_filter is not None and ryear != yr_filter:
+                continue
+            mw = int(row.get("matchesWon", 0) or 0)
+            ml = int(row.get("matchesLost", 0) or 0)
+            matches = mw + ml
+            rounds = int(row.get("roundsPlayed", 0) or 0)
+            if matches <= 0 or rounds <= 0:
+                continue
+
+            kills = int(row.get("accumulatedKills", 0) or 0)
+            assists = int(row.get("accumulatedAssists", 0) or 0)
+            deaths = int(row.get("accumulateDeaths", 0) or 0)
+            damage = int(row.get("accumulatedDamage", 0) or 0)
+
+            r2 = self._compute_dave_rating2(kills, assists, deaths, damage, rounds)
+            new_per_match = r2["r2Cs2"] if mode_n == "cs2" else r2["r2Csgo"]
+            new_acc = round(new_per_match * matches, 4)
+            old_acc = float(row.get("accumulativeRating", 0.0) or 0.0)
+
+            updates.append((row, new_acc))
+            total_matches += matches
+            total_old_acc += old_acc
+            total_new_acc += new_acc
+
+            pid = int(row.get("playerId", 0) or 0)
+            if pid > 0:
+                cur = agg_by_pid.setdefault(
+                    pid,
+                    {
+                        "oldAcc": 0.0,
+                        "newAcc": 0.0,
+                        "matches": 0,
+                        "rounds": 0,
+                        "kills": 0,
+                        "assists": 0,
+                        "deaths": 0,
+                        "damage": 0,
+                    },
+                )
+                cur["oldAcc"] += old_acc
+                cur["newAcc"] += new_acc
+                cur["matches"] += matches
+                cur["rounds"] += rounds
+                cur["kills"] += kills
+                cur["assists"] += assists
+                cur["deaths"] += deaths
+                cur["damage"] += damage
+
+        rows_converted = len(updates)
+        if not dry_run and rows_converted > 0:
+            lbl_mode = "CS2 -0.06" if mode_n == "cs2" else "CS:GO"
+            lbl_yr = str(yr_filter) if yr_filter is not None else "All Years"
+            self.create_snapshot(f"Before Convert Ratings to Rating 2.0 ({lbl_mode}, {lbl_yr})")
+            for row, new_acc in updates:
+                row["accumulativeRating"] = new_acc
+            self.dirty = True
+
+        # Active team lookup for display
+        team_by_pid: dict[int, int] = {}
+        for c in self.data.get("playerContracts", {}).get("playerContracts", []):
+            pid_c = int(c.get("playerId", 0) or 0)
+            if pid_c and int(c.get("teamId", 0) or 0) > 0:
+                team_by_pid[pid_c] = int(c["teamId"])
+
+        player_summaries: list[dict[str, Any]] = []
+        for pid, st in agg_by_pid.items():
+            m = st["matches"]
+            if m <= 0:
+                continue
+            p_obj = self.players_by_id.get(pid, {})
+            tid = team_by_pid.get(pid, 0)
+            tname = self.teams_by_id[tid]["name"] if tid in self.teams_by_id else "Free Agent"
+            old_r = st["oldAcc"] / m
+            new_r = st["newAcc"] / m
+            tot_r2 = self._compute_dave_rating2(
+                st["kills"], st["assists"], st["deaths"], st["damage"], st["rounds"]
+            )
+            player_summaries.append({
+                "playerId": pid,
+                "name": p_obj.get("name", f"#{pid}"),
+                "teamName": tname,
+                "matches": m,
+                "rounds": st["rounds"],
+                "oldRating": round(old_r, 3),
+                "newRating": round(new_r, 3),
+                "delta": round(new_r - old_r, 3),
+                "kastEst": tot_r2["kast"],
+                "impact": round(tot_r2["impact"], 2),
+            })
+
+        top_pool = [x for x in player_summaries if x["matches"] >= 5] or player_summaries
+        top_pool_sorted = sorted(top_pool, key=lambda x: (-x["newRating"], -x["matches"], x["playerId"]))[:10]
+
+        swing_pool = [x for x in player_summaries if x["matches"] >= 10] or player_summaries
+        biggest_gainers = sorted(swing_pool, key=lambda x: (-x["delta"], -x["matches"], x["playerId"]))[:5]
+        biggest_fallers = sorted(swing_pool, key=lambda x: (x["delta"], -x["matches"], x["playerId"]))[:5]
+
+        avg_old = round(total_old_acc / total_matches, 3) if total_matches > 0 else 0.0
+        avg_new = round(total_new_acc / total_matches, 3) if total_matches > 0 else 0.0
+        formula_str = (
+            "0.0073*KAST + 0.3591*KPR - 0.5329*DPR + 0.2372*(2.13*KPR + 0.42*APR - 0.41) + 0.0032*ADR + 0.1587"
+            + (" - 0.06" if mode_n == "cs2" else "")
+        )
+
+        return {
+            "dryRun": dry_run,
+            "mode": mode_n,
+            "year": yr_filter,
+            "rowsScanned": rows_scanned,
+            "rowsConverted": rows_converted,
+            "playersAffected": len(player_summaries),
+            "totalMatches": total_matches,
+            "avgOldRating": avg_old,
+            "avgNewRating": avg_new,
+            "avgDelta": round(avg_new - avg_old, 3),
+            "top10New": top_pool_sorted,
+            "biggestGainers": biggest_gainers,
+            "biggestFallers": biggest_fallers,
+            "formula": formula_str,
+        }
+
     # ------------------------------------------------------------------
     # Live Vulture & Transfer Market Radar
     # ------------------------------------------------------------------
@@ -2632,3 +2797,647 @@ class StudioSession(SaveSession):
             "newTrophies": new_trophies[:60],
             "newAwards": new_awards[:60],
         }
+
+    # =========================================================================
+    # TOP 20 POSTER STUDIO (2022-2025 HLTV-STYLE DATA & RANKINGS)
+    # =========================================================================
+
+    def get_top20_poster_data(self, year: int | None = None, player_id: int | None = None) -> dict[str, Any]:
+        """Compute Top 20 list, league averages, placings, awards, and ranked notable stats for a year."""
+        if self.data is None:
+            return {"loaded": False}
+
+        cur_year = int((self.data.get("datetime") or {}).get("year", 2026) or 2026)
+        years_set: set[int] = set()
+        for row in self.data.get("playerCareerStats", {}).get("playerCareerStats", []):
+            y = int(row.get("year", 0) or 0)
+            if y >= 2000 and (int(row.get("matchesWon", 0) or 0) + int(row.get("matchesLost", 0) or 0)) > 0:
+                years_set.add(y)
+        for p in self.data.get("players", {}).get("players", []):
+            for a in (p.get("playerAwards") or []):
+                y = int(a.get("year", 0) or 0)
+                if y >= 2000 and int(a.get("type", -1)) in (0, 2, 3):
+                    years_set.add(y)
+        if not years_set:
+            years_set.add(cur_year)
+        years = sorted(years_set, reverse=True)
+        sel_year = int(year) if (year and int(year) in years_set) else (cur_year if cur_year in years_set else years[0])
+
+        pred = self._compute_top20_prediction(sel_year)
+        raw_cands = list(pred.get("candidates") or [])
+        if pred.get("finalized"):
+            top20_raw = sorted(
+                [c for c in raw_cands if int(c.get("actualTop20", 0) or 0) > 0],
+                key=lambda r: int(r.get("actualTop20", 99)),
+            )[:20]
+            if len(top20_raw) < 20:
+                seen_ids = {int(c["playerId"]) for c in top20_raw}
+                for c in raw_cands:
+                    if int(c["playerId"]) not in seen_ids:
+                        top20_raw.append(c)
+                    if len(top20_raw) >= 20:
+                        break
+        else:
+            top20_raw = raw_cands[:20]
+
+        rank_by_pid: dict[int, int] = {}
+        for idx, c in enumerate(top20_raw, start=1):
+            rnum = int(c.get("actualTop20", 0) or 0) if pred.get("finalized") else 0
+            rank_by_pid[int(c["playerId"])] = rnum if rnum > 0 else idx
+
+        # Tournament, stage, champion & placing lookups for sel_year
+        tmpl_names, _, map_names = self._stats_lookups()
+        tournaments = self.data.get("tournaments", {}).get("tournaments", [])
+        stages = self.data.get("tournamentStages", {}).get("tournamentStages", [])
+        matches = self.data.get("matches", {}).get("matches", [])
+
+        champions_by_tid: dict[int, int] = {}
+        for tid_k, t_obj in self.teams_by_id.items():
+            for th in (t_obj.get("trophyHistories") or []):
+                ch_tid = int(th.get("tournamentId", 0) or 0)
+                if ch_tid:
+                    champions_by_tid[ch_tid] = int(tid_k)
+
+        stage_by_id: dict[int, dict[str, Any]] = {}
+        stages_by_tid: dict[int, list[dict[str, Any]]] = {}
+        for s in stages:
+            sid = int(s.get("id", 0) or 0)
+            ptid = int(s.get("parentId", 0) or 0)
+            stage_by_id[sid] = s
+            stages_by_tid.setdefault(ptid, []).append(s)
+
+        matches_by_stage: dict[int, list[dict[str, Any]]] = {}
+        year_matches: list[dict[str, Any]] = []
+        tids_in_year: set[int] = set()
+        t_last_ym: dict[int, tuple[int, int]] = {}
+        for m in matches:
+            if not m.get("processingCompleted") and not m.get("matchMaps"):
+                continue
+            sid = int(m.get("tournamentId", 0) or 0)
+            matches_by_stage.setdefault(sid, []).append(m)
+            dt_m = m.get("datetime") or {}
+            my = int(dt_m.get("year", 0) or 0)
+            if my == sel_year:
+                year_matches.append(m)
+                st = stage_by_id.get(sid)
+                if st:
+                    tid = int(st.get("parentId", 0) or 0)
+                    if tid:
+                        tids_in_year.add(tid)
+                        ym = (my, int(dt_m.get("month", 0) or 0))
+                        if tid not in t_last_ym or ym > t_last_ym[tid]:
+                            t_last_ym[tid] = ym
+
+        tourn_by_id = {int(t.get("id", 0) or 0): t for t in tournaments}
+        # Disambiguate repeated event names within the same year (Spring vs Fall / Month)
+        raw_ev_names: dict[int, str] = {}
+        name_counts: dict[str, list[tuple[int, int, int]]] = {}
+        for tid in tids_in_year:
+            t = tourn_by_id.get(tid, {})
+            nm = (t.get("name") or tmpl_names.get(int(t.get("template", 0) or 0)) or f"Event #{tid}").strip()
+            raw_ev_names[tid] = nm
+            ym = t_last_ym.get(tid, (sel_year, 0))
+            name_counts.setdefault(nm, []).append((ym[0], ym[1], tid))
+
+        ev_display_name: dict[int, str] = {}
+        for nm, items in name_counts.items():
+            if len(items) == 1:
+                ev_display_name[items[0][2]] = nm
+            elif len(items) == 2:
+                items_s = sorted(items)
+                ev_display_name[items_s[0][2]] = f"{nm} (Spring)"
+                ev_display_name[items_s[1][2]] = f"{nm} (Fall)"
+            else:
+                for _, mo, tid in sorted(items):
+                    ev_display_name[tid] = f"{nm} ({mo:02d}/{sel_year})"
+
+        ev_placements_cache: dict[int, dict[str, Any]] = {}
+        for tid in tids_in_year:
+            ev_placements_cache[tid] = self._compute_event_placements(tid, champions_by_tid, stages_by_tid, matches_by_stage)
+
+        # Single-pass micro-stat aggregation across all matches in sel_year
+        p_stats: dict[int, dict[str, Any]] = {}
+
+        def _ensure_ps(pid_k: int) -> dict[str, Any]:
+            st = p_stats.get(pid_k)
+            if st is None:
+                st = {
+                    "matches": 0, "maps": 0, "rounds": 0,
+                    "kills": 0, "assists": 0, "deaths": 0, "damage": 0,
+                    "hsKills": 0, "k1": 0, "k2": 0, "k3": 0, "k4": 0, "k5": 0,
+                    "openingKills": 0, "openingDeaths": 0,
+                    "sniperKills": 0, "clutchKills": 0,
+                    "maps085": 0, "maps115": 0, "maps130": 0,
+                    "sumGameR": 0.0,
+                    "bigEv_r": 0, "bigEv_k": 0, "bigEv_a": 0, "bigEv_d": 0, "bigEv_dmg": 0,
+                    "eliteEv_r": 0, "eliteEv_k": 0, "eliteEv_a": 0, "eliteEv_d": 0, "eliteEv_dmg": 0,
+                    "bigMatch_r": 0, "bigMatch_k": 0, "bigMatch_a": 0, "bigMatch_d": 0, "bigMatch_dmg": 0,
+                    "t10_r": 0, "t10_k": 0, "t10_a": 0, "t10_d": 0, "t10_dmg": 0,
+                    "t20_r": 0, "t20_k": 0, "t20_a": 0, "t20_d": 0, "t20_dmg": 0,
+                    "t30_r": 0, "t30_k": 0, "t30_a": 0, "t30_d": 0, "t30_dmg": 0,
+                    "byMap": {},
+                    "teams": [],  # (ym, team_id)
+                    "tids": set(),
+                }
+                p_stats[pid_k] = st
+            return st
+
+        for m in year_matches:
+            sid = int(m.get("tournamentId", 0) or 0)
+            st_obj = stage_by_id.get(sid) or {}
+            tid = int(st_obj.get("parentId", 0) or 0)
+            t_raw = tourn_by_id.get(tid, {})
+            rep = int(t_raw.get("reputation", 0) or 0)
+            pl_c = ev_placements_cache.get(tid) or {}
+            is_big_ev = rep >= 17
+            is_elite_ev = rep >= 19
+            is_big_match = rep >= 17 and sid == int(pl_c.get("finalStageId", -1))
+
+            dt_m = m.get("datetime") or {}
+            ym_key = int(dt_m.get("month", 0) or 0) * 100 + int(dt_m.get("day", 0) or 0)
+
+            t1 = int(m.get("team1Id", 0) or 0)
+            t2 = int(m.get("team2Id", 0) or 0)
+            r1 = int(m.get("team1RankBefore", 0) or 0) or 999
+            r2 = int(m.get("team2RankBefore", 0) or 0) or 999
+            t1_pids = {int(x or 0) for x in (m.get("team1PlayerIds") or []) if int(x or 0) > 0}
+            t2_pids = {int(x or 0) for x in (m.get("team2PlayerIds") or []) if int(x or 0) > 0}
+
+            for pid_k in (t1_pids | t2_pids):
+                ps = _ensure_ps(pid_k)
+                ps["matches"] += 1
+                ps["teams"].append((ym_key, t1 if pid_k in t1_pids else t2))
+                if tid:
+                    ps["tids"].add(tid)
+
+            for mm in (m.get("matchMaps") or []):
+                rounds = mm.get("baseMatchRounds") or []
+                rc = len(rounds)
+                if rc <= 0:
+                    continue
+                mid = int(mm.get("mapId", 0) or 0)
+                for ps_raw in (mm.get("playerStats") or []):
+                    row = self._parse_map_player_stat(ps_raw)
+                    pid_k = row["playerId"]
+                    if not pid_k:
+                        continue
+                    ps = _ensure_ps(pid_k)
+                    is_t1 = pid_k in t1_pids
+                    opp_rank = r2 if is_t1 else r1
+                    ps["maps"] += 1
+                    ps["rounds"] += rc
+                    k_cnt = row["kills"]
+                    a_cnt = row["assists"]
+                    d_cnt = row["deaths"]
+                    dmg = row["damage"]
+                    ps["kills"] += k_cnt
+                    ps["assists"] += a_cnt
+                    ps["deaths"] += d_cnt
+                    ps["damage"] += dmg
+                    ps["hsKills"] += row["hsKills"]
+                    ps["k2"] += row["k2"]
+                    ps["k3"] += row["k3"]
+                    ps["k4"] += row["k4"]
+                    ps["k5"] += row["k5"]
+                    rem_k = max(0, k_cnt - (2 * row["k2"] + 3 * row["k3"] + 4 * row["k4"] + 5 * row["k5"]))
+                    ps["k1"] += rem_k
+                    ps["openingKills"] += row["openingKills"]
+                    ps["openingDeaths"] += row["openingDeaths"]
+                    ps["sniperKills"] += row["sniperKills"]
+                    ps["clutchKills"] += row["clutchKills"]
+
+                    # Per-map HLTV 1.0 & Dave R2 CS2
+                    rmk_v = (rem_k + 4 * row["k2"] + 9 * row["k3"] + 16 * row["k4"] + 25 * row["k5"]) / rc
+                    g_map_r = ((k_cnt / rc) / 0.679 + 0.7 * max(0.0, 1.0 - d_cnt / rc) / 0.317 + rmk_v / 1.277) / 2.7
+                    ps["sumGameR"] += g_map_r
+                    r2_map = self._compute_dave_rating2(k_cnt, a_cnt, d_cnt, dmg, rc)["r2Cs2"]
+                    if r2_map >= 0.85:
+                        ps["maps085"] += 1
+                    if r2_map >= 1.15:
+                        ps["maps115"] += 1
+                    if r2_map >= 1.30:
+                        ps["maps130"] += 1
+
+                    if is_big_ev:
+                        ps["bigEv_r"] += rc; ps["bigEv_k"] += k_cnt; ps["bigEv_a"] += a_cnt; ps["bigEv_d"] += d_cnt; ps["bigEv_dmg"] += dmg
+                    if is_elite_ev:
+                        ps["eliteEv_r"] += rc; ps["eliteEv_k"] += k_cnt; ps["eliteEv_a"] += a_cnt; ps["eliteEv_d"] += d_cnt; ps["eliteEv_dmg"] += dmg
+                    if is_big_match:
+                        ps["bigMatch_r"] += rc; ps["bigMatch_k"] += k_cnt; ps["bigMatch_a"] += a_cnt; ps["bigMatch_d"] += d_cnt; ps["bigMatch_dmg"] += dmg
+                    if opp_rank <= 10:
+                        ps["t10_r"] += rc; ps["t10_k"] += k_cnt; ps["t10_a"] += a_cnt; ps["t10_d"] += d_cnt; ps["t10_dmg"] += dmg
+                    if opp_rank <= 20:
+                        ps["t20_r"] += rc; ps["t20_k"] += k_cnt; ps["t20_a"] += a_cnt; ps["t20_d"] += d_cnt; ps["t20_dmg"] += dmg
+                    if opp_rank <= 30:
+                        ps["t30_r"] += rc; ps["t30_k"] += k_cnt; ps["t30_a"] += a_cnt; ps["t30_d"] += d_cnt; ps["t30_dmg"] += dmg
+
+                    bm = ps["byMap"].setdefault(mid, {"maps": 0, "r": 0, "k": 0, "a": 0, "d": 0, "dmg": 0})
+                    bm["maps"] += 1
+                    bm["r"] += rc; bm["k"] += k_cnt; bm["a"] += a_cnt; bm["d"] += d_cnt; bm["dmg"] += dmg
+
+        # Incorporate playerCareerStats for fallback metrics & overall official match ratings
+        pcs_by_pid: dict[int, dict[str, Any]] = {}
+        for row in self.data.get("playerCareerStats", {}).get("playerCareerStats", []):
+            if int(row.get("year", 0) or 0) != sel_year:
+                continue
+            pid_k = int(row.get("playerId", 0) or 0)
+            mw = int(row.get("matchesWon", 0) or 0)
+            ml = int(row.get("matchesLost", 0) or 0)
+            rp = int(row.get("roundsPlayed", 0) or 0)
+            if not pid_k or (mw + ml <= 0 and rp <= 0):
+                continue
+            agg = pcs_by_pid.setdefault(pid_k, {"matches": 0, "accR": 0.0, "rounds": 0, "k": 0, "a": 0, "d": 0, "dmg": 0, "ok": 0, "od": 0, "teams": []})
+            agg["matches"] += (mw + ml)
+            agg["accR"] += float(row.get("accumulativeRating", 0.0) or 0.0)
+            agg["rounds"] += rp
+            agg["k"] += int(row.get("accumulatedKills", 0) or 0)
+            agg["a"] += int(row.get("accumulatedAssists", 0) or 0)
+            agg["d"] += int(row.get("accumulateDeaths", 0) or 0)
+            agg["dmg"] += int(row.get("accumulatedDamage", 0) or 0)
+            agg["ok"] += int(row.get("accumulatedOpeningKills", 0) or 0)
+            agg["od"] += int(row.get("accumulatedOpeningDeaths", 0) or 0)
+            tid_r = int(row.get("teamId", 0) or 0)
+            if tid_r:
+                agg["teams"].append((int(row.get("month", 0) or 0) * 100, tid_r))
+
+        # Compute summary metrics for every player who played in sel_year
+        metrics_by_pid: dict[int, dict[str, Any]] = {}
+        for pid_k in (set(p_stats.keys()) | set(pcs_by_pid.keys())):
+            ps = p_stats.get(pid_k)
+            pcs = pcs_by_pid.get(pid_k)
+            maps_cnt = ps["maps"] if ps else 0
+            r_cnt = ps["rounds"] if (ps and ps["rounds"] > 0) else (pcs["rounds"] if pcs else 0)
+            if r_cnt <= 0:
+                continue
+            k_cnt = ps["kills"] if (ps and ps["rounds"] > 0) else (pcs["k"] if pcs else 0)
+            a_cnt = ps["assists"] if (ps and ps["rounds"] > 0) else (pcs["a"] if pcs else 0)
+            d_cnt = ps["deaths"] if (ps and ps["rounds"] > 0) else (pcs["d"] if pcs else 0)
+            dmg_cnt = ps["damage"] if (ps and ps["rounds"] > 0) else (pcs["dmg"] if pcs else 0)
+            ok_cnt = ps["openingKills"] if (ps and ps["rounds"] > 0) else (pcs["ok"] if pcs else 0)
+            od_cnt = ps["openingDeaths"] if (ps and ps["rounds"] > 0) else (pcs["od"] if pcs else 0)
+
+            d2 = self._compute_dave_rating2(k_cnt, a_cnt, d_cnt, dmg_cnt, r_cnt)
+            game_r = (pcs["accR"] / pcs["matches"]) if (pcs and pcs["matches"] > 0) else ((ps["sumGameR"] / maps_cnt) if (ps and maps_cnt > 0) else d2["r2Cs2"])
+            surviving = max(0.0, min(100.0, (1.0 - d2["dpr"]) * 100.0))
+            multi_k_cnt = (ps["k2"] + ps["k3"] + ps["k4"] + ps["k5"]) if ps else 0
+            multi_k_pct = (multi_k_cnt / r_cnt) * 100.0 if (ps and ps["rounds"] > 0) else 0.0
+            op_att = ok_cnt + od_cnt
+            op_succ = (ok_cnt / op_att) * 100.0 if op_att > 0 else 0.0
+            r_swing = (d2["r2Cs2"] - 1.0) * 8.0 + ((ok_cnt - od_cnt) / r_cnt) * 15.0
+
+            def _sub_r(prefix: str, min_rounds: int = 30) -> float | None:
+                if not ps or ps[f"{prefix}_r"] < min_rounds:
+                    return None
+                return self._compute_dave_rating2(ps[f"{prefix}_k"], ps[f"{prefix}_a"], ps[f"{prefix}_d"], ps[f"{prefix}_dmg"], ps[f"{prefix}_r"])["r2Cs2"]
+
+            map_splits = []
+            if ps:
+                for mid_k, bm in ps["byMap"].items():
+                    if bm["maps"] >= 5 and bm["r"] >= 60:
+                        mr2 = self._compute_dave_rating2(bm["k"], bm["a"], bm["d"], bm["dmg"], bm["r"])["r2Cs2"]
+                        map_splits.append({"mapId": mid_k, "mapName": map_names.get(mid_k, f"Map {mid_k}"), "rating": mr2, "maps": bm["maps"]})
+
+            metrics_by_pid[pid_k] = {
+                "playerId": pid_k,
+                "maps": maps_cnt,
+                "matches": (ps["matches"] if ps else 0) or (pcs["matches"] if pcs else 0),
+                "rounds": r_cnt,
+                "kpr": round(d2["kpr"], 2),
+                "dpr": round(d2["dpr"], 2),
+                "surviving": round(surviving, 1),
+                "adr": round(d2["adr"], 1),
+                "impact": round(d2["impact"], 2),
+                "kast": round(d2["kast"], 1),
+                "multiKillPct": round(multi_k_pct, 1),
+                "roundSwing": round(r_swing, 2),
+                "rating": round(game_r, 2),
+                "rating2Cs2": round(d2["r2Cs2"], 2),
+                "rating2Csgo": round(d2["r2Csgo"], 2),
+                "kdDiff": k_cnt - d_cnt,
+                "hsPerRound": round((ps["hsKills"] / r_cnt) if ps else 0.0, 2),
+                "sniperKpr": round((ps["sniperKills"] / r_cnt) if ps else 0.0, 2),
+                "clutches": ps["clutchKills"] if ps else 0,
+                "openingSuccess": round(op_succ, 1) if op_att >= 15 else None,
+                "maps085Pct": round((ps["maps085"] / maps_cnt) * 100.0, 1) if maps_cnt >= 10 else None,
+                "maps115Pct": round((ps["maps115"] / maps_cnt) * 100.0, 1) if maps_cnt >= 10 else None,
+                "maps130Pct": round((ps["maps130"] / maps_cnt) * 100.0, 1) if maps_cnt >= 10 else None,
+                "bigEventRating": _sub_r("bigEv"),
+                "eliteEventRating": _sub_r("eliteEv"),
+                "bigMatchRating": _sub_r("bigMatch"),
+                "vsTop10Rating": _sub_r("t10"),
+                "vsTop20Rating": _sub_r("t20"),
+                "vsTop30Rating": _sub_r("t30"),
+                "mapSplits": map_splits,
+            }
+
+        # Eligible pool for averages & notable-stat rankings
+        pool = [m for m in metrics_by_pid.values() if m["maps"] >= 15 or m["matches"] >= 8]
+        if len(pool) < 10:
+            pool = [m for m in metrics_by_pid.values() if m["rounds"] >= 60]
+        if not pool:
+            pool = list(metrics_by_pid.values())
+
+        def _avg(key: str, digits: int = 2) -> float:
+            vals = [float(x[key]) for x in pool if x.get(key) is not None]
+            return round(sum(vals) / len(vals), digits) if vals else 0.0
+
+        averages = {
+            "kpr": _avg("kpr", 2),
+            "surviving": _avg("surviving", 1),
+            "adr": _avg("adr", 1),
+            "impact": _avg("impact", 2),
+            "kast": _avg("kast", 1),
+            "multiKillPct": _avg("multiKillPct", 1),
+            "roundSwing": _avg("roundSwing", 2),
+            "rating": _avg("rating", 2),
+            "rating2Cs2": _avg("rating2Cs2", 2),
+            "rating2Csgo": _avg("rating2Csgo", 2),
+        }
+
+        # Top 20 list + full player picker list
+        top20_out: list[dict[str, Any]] = []
+        for idx, c in enumerate(top20_raw, start=1):
+            pid_k = int(c["playerId"])
+            m_info = metrics_by_pid.get(pid_k) or {}
+            top20_out.append({
+                "playerId": pid_k,
+                "rank": rank_by_pid.get(pid_k, idx),
+                "name": c.get("name", ""),
+                "teamName": c.get("teamName", "Free Agent"),
+                "rating": m_info.get("rating2Cs2", c.get("t10Rating", c.get("overallRating", 0.0))),
+                "mvps": int(c.get("mvps", 0) or 0),
+                "evps": int(c.get("evps", 0) or 0),
+            })
+
+        all_players_out: list[dict[str, Any]] = []
+        for pid_k, m_info in metrics_by_pid.items():
+            p_obj = self.players_by_id.get(pid_k)
+            if not p_obj:
+                continue
+            con = self.player_contract_by_pid.get(pid_k)
+            tid_c = con["teamId"] if con else 0
+            all_players_out.append({
+                "playerId": pid_k,
+                "name": p_obj.get("name", ""),
+                "teamName": self.teams_by_id.get(tid_c, {}).get("name", "Free Agent") if tid_c else "Free Agent",
+                "rating": m_info["rating2Cs2"],
+                "rank": rank_by_pid.get(pid_k),
+            })
+        all_players_out.sort(key=lambda r: (r["rank"] if r["rank"] is not None else 9999, -r["rating"], r["playerId"]))
+
+        # Select target player
+        sel_pid = int(player_id) if (player_id and int(player_id) in self.players_by_id) else 0
+        if not sel_pid:
+            if top20_out:
+                sel_pid = top20_out[0]["playerId"]
+            elif all_players_out:
+                sel_pid = all_players_out[0]["playerId"]
+            elif self.data["players"]["players"]:
+                sel_pid = int(self.data["players"]["players"][0]["id"])
+
+        poster = self._build_single_poster_payload(
+            sel_pid, sel_year, rank_by_pid.get(sel_pid),
+            tmpl_names, tourn_by_id, ev_display_name, ev_placements_cache,
+            p_stats, pcs_by_pid, metrics_by_pid, pool,
+        )
+
+        return {
+            "loaded": True,
+            "year": sel_year,
+            "years": years,
+            "finalized": bool(pred.get("finalized")),
+            "averages": averages,
+            "top20": top20_out,
+            "allPlayers": all_players_out[:250],
+            "poster": poster,
+        }
+
+    def _build_single_poster_payload(
+        self,
+        pid: int,
+        year: int,
+        rank: int | None,
+        tmpl_names: dict[int, str],
+        tourn_by_id: dict[int, dict[str, Any]],
+        ev_display_name: dict[int, str],
+        ev_placements_cache: dict[int, dict[str, Any]],
+        p_stats: dict[int, dict[str, Any]],
+        pcs_by_pid: dict[int, dict[str, Any]],
+        metrics_by_pid: dict[int, dict[str, Any]],
+        pool: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        p = self.players_by_id.get(pid) or {}
+        con = self.player_contract_by_pid.get(pid)
+        cur_tid = con["teamId"] if con else 0
+        ps = p_stats.get(pid)
+        pcs = pcs_by_pid.get(pid)
+        m_info = metrics_by_pid.get(pid) or {
+            "maps": 0, "matches": 0, "rounds": 0, "kpr": 0.0, "dpr": 0.0,
+            "surviving": 0.0, "adr": 0.0, "impact": 0.0, "kast": 0.0,
+            "multiKillPct": 0.0, "roundSwing": 0.0, "rating": 0.0,
+            "rating2Cs2": 0.0, "rating2Csgo": 0.0, "kdDiff": 0,
+            "hsPerRound": 0.0, "sniperKpr": 0.0, "clutches": 0,
+            "openingSuccess": None, "maps085Pct": None, "maps115Pct": None,
+            "maps130Pct": None, "bigEventRating": None, "eliteEventRating": None,
+            "bigMatchRating": None, "vsTop10Rating": None, "vsTop20Rating": None,
+            "vsTop30Rating": None, "mapSplits": [],
+        }
+
+        # Chronological teams played for in `year` (most recent first)
+        team_hist: list[tuple[int, int]] = []
+        if ps and ps["teams"]:
+            team_hist.extend(ps["teams"])
+        elif pcs and pcs["teams"]:
+            team_hist.extend(pcs["teams"])
+        seen_tids: list[int] = []
+        if cur_tid:
+            seen_tids.append(cur_tid)
+        for _, tid_h in sorted(team_hist, key=lambda x: x[0], reverse=True):
+            if tid_h and tid_h not in seen_tids:
+                seen_tids.append(tid_h)
+        team_names = [self.teams_by_id[t]["name"] for t in seen_tids if t in self.teams_by_id]
+
+        # MVPs, EVPs, and Event Placings (1st, 2nd, 3rd) for `year`
+        mvps: list[str] = []
+        evps: list[str] = []
+        matched_mvp_tmpls: set[int] = set()
+        matched_evp_tmpls: set[int] = set()
+        firsts: list[tuple[int, int, str]] = []
+        seconds: list[tuple[int, int, str]] = []
+        thirds: list[tuple[int, int, str]] = []
+
+        played_tids = sorted(ps["tids"]) if ps else []
+        for tid_e in played_tids:
+            t_raw = tourn_by_id.get(tid_e, {})
+            rep = int(t_raw.get("reputation", 0) or 0)
+            tpl = int(t_raw.get("template", 0) or 0)
+            ename = ev_display_name.get(tid_e) or t_raw.get("name") or tmpl_names.get(tpl, f"Event #{tid_e}")
+            if int(t_raw.get("mvpId", 0) or 0) == pid and ename not in mvps:
+                mvps.append(ename)
+                matched_mvp_tmpls.add(tpl)
+            if pid in {int(x or 0) for x in (t_raw.get("evpIds") or [])} and ename not in evps:
+                evps.append(ename)
+                matched_evp_tmpls.add(tpl)
+
+            pl_c = ev_placements_cache.get(tid_e) or {}
+            pl_map = pl_c.get("placements") or {}
+            player_tids_in_ev = {
+                int(t_m)
+                for tid_k in seen_tids
+                for t_m in [tid_k]
+                if t_m in pl_map
+            }
+            # Fallback: inspect which team in this event holds this player's contract or match roster
+            if not player_tids_in_ev and ps:
+                for _, t_m in ps["teams"]:
+                    if t_m in pl_map:
+                        player_tids_in_ev.add(t_m)
+            for t_m in player_tids_in_ev:
+                lbl = pl_map.get(t_m)
+                item = (-rep, tid_e, ename)
+                if lbl == "1st":
+                    firsts.append(item)
+                elif lbl == "2nd":
+                    seconds.append(item)
+                elif lbl == "3rd-4th":
+                    thirds.append(item)
+
+        # Backfill any playerAwards for `year` not matched directly via tournament mvpId/evpIds
+        for a in (p.get("playerAwards") or []):
+            if int(a.get("year", 0) or 0) != year:
+                continue
+            atype = int(a.get("type", -1))
+            tpl = int(a.get("tournamentTemplate", 0) or 0)
+            ename = tmpl_names.get(tpl, f"Event #{tpl}")
+            if atype == 0 and tpl not in matched_mvp_tmpls and ename not in mvps:
+                mvps.append(ename)
+                matched_mvp_tmpls.add(tpl)
+            elif atype == 2 and tpl not in matched_evp_tmpls and ename not in evps:
+                evps.append(ename)
+                matched_evp_tmpls.add(tpl)
+
+        def _dedup_placings(items: list[tuple[int, int, str]]) -> list[str]:
+            # Prefer notable events (rep >= 13), fallback all
+            notable = [x for x in items if -x[0] >= 13] or items
+            out: list[str] = []
+            seen: set[str] = set()
+            for _, _, nm in sorted(notable):
+                if nm not in seen:
+                    seen.add(nm)
+                    out.append(nm)
+            return out[:12]
+
+        # Build Notable Stats ranked against league pool
+        def _rank_of(key: str, asc: bool = False) -> tuple[int, int]:
+            val = m_info.get(key)
+            if val is None:
+                return (999, 0)
+            vals = sorted({float(x[key]) for x in pool if x.get(key) is not None}, reverse=not asc)
+            # Standard competition rank over pool rows
+            pool_vals = [float(x[key]) for x in pool if x.get(key) is not None]
+            if not pool_vals:
+                return (999, 0)
+            better = sum(1 for v in pool_vals if (v < float(val) if asc else v > float(val)))
+            return (better + 1, len(pool_vals))
+
+        cand_bullets: list[tuple[int, str]] = []
+        metric_specs = [
+            ("rating2Cs2", False, lambda v, rk: f"{v:.2f} rating 2.0 (#{rk})"),
+            ("bigMatchRating", False, lambda v, rk: f"{v:.2f} rating in Big matches (#{rk})"),
+            ("bigEventRating", False, lambda v, rk: f"{v:.2f} rating at Big Events (#{rk})"),
+            ("eliteEventRating", False, lambda v, rk: f"{v:.2f} rating at Elite Events (#{rk})"),
+            ("vsTop10Rating", False, lambda v, rk: f"{v:.2f} rating vs top 10 teams (#{rk})"),
+            ("vsTop20Rating", False, lambda v, rk: f"{v:.2f} rating vs top 20 teams (#{rk})"),
+            ("vsTop30Rating", False, lambda v, rk: f"{v:.2f} rating vs top 30 teams (#{rk})"),
+            ("kpr", False, lambda v, rk: f"{v:.2f} kills per round (#{rk})"),
+            ("dpr", True, lambda v, rk: f"{v:.2f} deaths per round (#{rk})"),
+            ("surviving", False, lambda v, rk: f"{v:.1f}% survival rate (#{rk})"),
+            ("adr", False, lambda v, rk: f"{v:.1f} damage per round (#{rk})"),
+            ("kast", False, lambda v, rk: f"{v:.1f}% KAST (#{rk})"),
+            ("impact", False, lambda v, rk: f"{v:.2f} Impact rating (#{rk})"),
+            ("kdDiff", False, lambda v, rk: f"{'+' if v > 0 else ''}{int(v)} K-D difference (#{rk})"),
+            ("multiKillPct", False, lambda v, rk: f"{v:.1f}% rounds with 2+ kills (#{rk})"),
+            ("openingSuccess", False, lambda v, rk: f"{v:.1f}% opening kill success (#{rk})"),
+            ("maps085Pct", False, lambda v, rk: f"{v:.1f}% maps rated 0.85+ (#{rk})"),
+            ("maps115Pct", False, lambda v, rk: f"{v:.1f}% maps rated 1.15+ (#{rk})"),
+            ("maps130Pct", False, lambda v, rk: f"{v:.1f}% maps rated 1.30+ (#{rk})"),
+            ("hsPerRound", False, lambda v, rk: f"{v:.2f} headshots per round (#{rk})"),
+            ("sniperKpr", False, lambda v, rk: f"{v:.2f} AWP kills per round (#{rk})"),
+            ("clutches", False, lambda v, rk: f"{int(v)} clutch kills (#{rk})"),
+        ]
+        for key, asc, fmt in metric_specs:
+            val = m_info.get(key)
+            if val is None:
+                continue
+            if key == "sniperKpr" and float(val) < 0.08:
+                continue
+            if key == "clutches" and int(val) <= 0:
+                continue
+            if key == "kdDiff" and int(val) <= 0:
+                continue
+            rk, tot_n = _rank_of(key, asc=asc)
+            if tot_n > 0 and rk <= 30:
+                cand_bullets.append((rk, fmt(float(val), rk)))
+
+        # Individual best maps
+        for ms in sorted(m_info.get("mapSplits") or [], key=lambda x: -x["rating"])[:2]:
+            mid_k = ms["mapId"]
+            pool_map_vals = [
+                sp["rating"]
+                for pm in pool
+                for sp in (pm.get("mapSplits") or [])
+                if sp["mapId"] == mid_k
+            ]
+            if pool_map_vals:
+                better = sum(1 for v in pool_map_vals if v > ms["rating"])
+                rk = better + 1
+                if rk <= 20:
+                    cand_bullets.append((rk, f"{ms['rating']:.2f} rating on {ms['mapName']} (#{rk})"))
+
+        cand_bullets.sort(key=lambda x: x[0])
+        notable = [txt for _, txt in cand_bullets[:14]]
+        if not notable:
+            notable = [
+                f"{m_info['rating2Cs2']:.2f} rating 2.0",
+                f"{m_info['kpr']:.2f} kills per round",
+                f"{m_info['adr']:.1f} damage per round",
+                f"{m_info['kast']:.1f}% KAST",
+            ]
+
+        nid = int(p.get("nation", 0) or 0)
+        return {
+            "playerId": pid,
+            "rank": rank if rank is not None else 1,
+            "year": year,
+            "nickname": p.get("name", f"Player #{pid}"),
+            "realName": "",
+            "age": int(p.get("age", 20) or 20),
+            "nationId": nid,
+            "nationName": gd.NATIONS.get(nid, ""),
+            "nationIso2": _NATION_ISO2.get(nid, ""),
+            "teams": " \u2022 ".join(team_names) if team_names else "Free Agent",
+            "mvps": mvps[:12],
+            "evps": evps[:12],
+            "placings": {
+                "first": _dedup_placings(firsts),
+                "second": _dedup_placings(seconds),
+                "third": _dedup_placings(thirds),
+            },
+            "stats": {
+                "kpr": m_info["kpr"],
+                "surviving": m_info["surviving"],
+                "adr": m_info["adr"],
+                "impact": m_info["impact"],
+                "kast": m_info["kast"],
+                "multiKillPct": m_info["multiKillPct"],
+                "roundSwing": m_info["roundSwing"],
+                "rating": m_info["rating2Cs2"],
+                "rating2Cs2": m_info["rating2Cs2"],
+                "rating2Csgo": m_info["rating2Csgo"],
+                "ratingGame": m_info["rating"],
+                "maps": m_info["maps"],
+                "rounds": m_info["rounds"],
+            },
+            "notableStats": notable,
+        }
+

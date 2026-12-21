@@ -328,6 +328,41 @@ async function loadTeamsList() {
   }
 }
 
+function _rgbToHex(cd) {
+  const c = cd || {};
+  const toH = (v) => Math.max(0, Math.min(255, Math.round(Number(v || 0) * 255))).toString(16).padStart(2, "0");
+  return `#${toH(c.r)}${toH(c.g)}${toH(c.b)}`;
+}
+
+function _hexToRgb(hex) {
+  const m = String(hex || "").trim().match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return { r: 0.15, g: 0.45, b: 0.85 };
+  const n = parseInt(m[1], 16);
+  return {
+    r: Number((((n >> 16) & 255) / 255).toFixed(4)),
+    g: Number((((n >> 8) & 255) / 255).toFixed(4)),
+    b: Number(((n & 255) / 255).toFixed(4)),
+  };
+}
+
+function applyTeamFacilityPreset(mode) {
+  const presets = {
+    max: { coffeeMachine: 4, cable: 4, ventilation: 4, recreation: 4, branding: 9, academy: 4 },
+    t1: { coffeeMachine: 3, cable: 3, ventilation: 3, recreation: 3, branding: 7, academy: 2 },
+    mid: { coffeeMachine: 2, cable: 2, ventilation: 2, recreation: 2, branding: 4, academy: 1 },
+    budget: { coffeeMachine: 1, cable: 1, ventilation: 1, recreation: 1, branding: 1, academy: 0 },
+  };
+  const pr = presets[mode];
+  if (!pr) return;
+  if ($("edTeamCoffee")) $("edTeamCoffee").value = pr.coffeeMachine;
+  if ($("edTeamCable")) $("edTeamCable").value = pr.cable;
+  if ($("edTeamVent")) $("edTeamVent").value = pr.ventilation;
+  if ($("edTeamRec")) $("edTeamRec").value = pr.recreation;
+  if ($("edTeamBrand")) $("edTeamBrand").value = pr.branding;
+  if ($("edTeamAcad")) $("edTeamAcad").value = pr.academy;
+  toast(`Applied '${mode}' facility preset (click Save Team to keep).`);
+}
+
 async function selectTeam(teamId) {
   state.selectedTeamId = teamId;
   loadTeamsList();
@@ -337,6 +372,7 @@ async function selectTeam(teamId) {
     const tf = t.teamFinances || {};
     const owner = t.owner || {};
     const pts = (t.rankingPoints || []).reduce((acc, r) => acc + (r.currentPoints || 0), 0);
+    const clubHex = _rgbToHex(t.colorData);
 
     $("teamEditorCard").innerHTML = `
       <div class="card-head">
@@ -367,9 +403,33 @@ async function selectTeam(teamId) {
         <div class="field"><label>Owner Name</label><input id="edTeamOwner" value="${escapeHtml(owner.name || "")}" /></div>
         <div class="field"><label>Hiring Bias</label><select id="edTeamBias">${optionsHtml(state.meta.hiringBias, owner.hiringBias ?? 7)}</select></div>
         <div class="field"><label>Main Language</label><select id="edTeamLang">${optionsHtml(state.meta.languages, t.teamCohesion?.mainLanguage || 13)}</select></div>
+        <div class="field"><label>Financial Strength (0-20)</label><input id="edTeamFinStr" type="number" min="0" max="20" value="${t.financialStrength ?? 0}" /></div>
         <div class="field"><label>Starting Balance ($)</label><input id="edTeamBal" type="number" value="${tf.currentBalance || 0}" /></div>
         <div class="field"><label>Owner Tier (1-20)</label><input id="edTeamOwnTier" type="number" step="0.5" min="1" max="20" value="${tf.ownerContribution || 1}" /></div>
         <div class="field"><label>Merch Tier (1-20)</label><input id="edTeamMerTier" type="number" step="0.5" min="1" max="20" value="${tf.merchandiseContribution || 1}" /></div>
+        <div class="field"><label>Owner Multiplier</label><input id="edTeamOwnMult" type="number" step="0.05" min="0" max="5" value="${Number(tf.ownerContributionMultipler ?? 1).toFixed(2)}" /></div>
+        <div class="field"><label>Club Color</label><input id="edTeamColor" type="color" value="${clubHex}" style="height:32px;padding:2px 4px;" /></div>
+      </div>
+
+      <div class="subcard" style="margin-top:12px;">
+        <div class="card-head" style="margin-bottom:8px;">
+          <span class="subcard-title" style="margin:0;">Facilities &amp; Academy Infrastructure</span>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;">
+            <button type="button" class="btn ok sm" onclick="applyTeamFacilityPreset('max')">Max Pro (4/4/4/4/9/4)</button>
+            <button type="button" class="btn sm" onclick="applyTeamFacilityPreset('t1')">Tier-1 (3/3/3/3/7/2)</button>
+            <button type="button" class="btn sm" onclick="applyTeamFacilityPreset('mid')">Mid-Tier (2/2/2/2/4/1)</button>
+            <button type="button" class="btn sm" onclick="applyTeamFacilityPreset('budget')">Budget (1/1/1/1/1/0)</button>
+          </div>
+        </div>
+        <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));">
+          <div class="field"><label>Coffee Machine (0-4)</label><input id="edTeamCoffee" type="number" min="0" max="4" value="${t.coffeeMachine ?? 0}" /></div>
+          <div class="field"><label>Internet / Cable (0-4)</label><input id="edTeamCable" type="number" min="0" max="4" value="${t.cable ?? 0}" /></div>
+          <div class="field"><label>Ventilation (0-4)</label><input id="edTeamVent" type="number" min="0" max="4" value="${t.ventilation ?? 0}" /></div>
+          <div class="field"><label>Recreation (0-4)</label><input id="edTeamRec" type="number" min="0" max="4" value="${t.recreation ?? 0}" /></div>
+          <div class="field"><label>Branding (0-9)</label><input id="edTeamBrand" type="number" min="0" max="9" value="${t.branding ?? 0}" /></div>
+          <div class="field"><label>Academy Level (0-4)</label><input id="edTeamAcad" type="number" min="0" max="4" value="${t.academy ?? 0}" /></div>
+          <div class="field"><label>Academy Focus</label><select id="edTeamAcadFocus">${optionsHtml(state.meta.academyFocus || {}, t.academyFocus ?? 0)}</select></div>
+        </div>
       </div>
 
       <div class="subcard" style="margin-top:12px;">
@@ -424,11 +484,21 @@ async function saveSelectedTeam(teamId) {
         rankingPointsTotal: Number($("edTeamPts").value),
         professionalStatus: Number($("edTeamPro").value),
         mainLanguage: Number($("edTeamLang").value),
+        financialStrength: Number($("edTeamFinStr")?.value ?? 0),
+        coffeeMachine: Number($("edTeamCoffee")?.value ?? 0),
+        cable: Number($("edTeamCable")?.value ?? 0),
+        ventilation: Number($("edTeamVent")?.value ?? 0),
+        recreation: Number($("edTeamRec")?.value ?? 0),
+        branding: Number($("edTeamBrand")?.value ?? 0),
+        academy: Number($("edTeamAcad")?.value ?? 0),
+        academyFocus: Number($("edTeamAcadFocus")?.value ?? 0),
+        colorData: _hexToRgb($("edTeamColor")?.value),
         owner: { name: $("edTeamOwner").value, hiringBias: Number($("edTeamBias").value) },
         teamFinances: {
           currentBalance: Number($("edTeamBal").value),
           ownerContribution: Number($("edTeamOwnTier").value),
           merchandiseContribution: Number($("edTeamMerTier").value),
+          ownerContributionMultipler: Number($("edTeamOwnMult")?.value ?? 1),
         },
       },
     });
@@ -467,6 +537,16 @@ function openNewTeamModal() {
       <div class="field"><label>Main Language</label><select id="newTeamLang">${optionsHtml(state.meta.languages, 13)}</select></div>
       <div class="field"><label>Owner Name</label><input id="newTeamOwner" value="Owner" /></div>
       <div class="field"><label>Owner Contrib Tier</label><input id="newTeamOwn" type="number" step="1" min="1" max="20" value="12" /></div>
+      <div class="field"><label>Financial Strength (0-20)</label><input id="newTeamFinStr" type="number" min="0" max="20" value="10" /></div>
+      <div class="field"><label>Facilities Preset</label>
+        <select id="newTeamFacPreset">
+          <option value="t1">Tier-1 (3/3/3/3, Brand 7, Acad 2)</option>
+          <option value="max">Max Pro (4/4/4/4, Brand 9, Acad 4)</option>
+          <option value="mid" selected>Mid-Tier (2/2/2/2, Brand 4, Acad 1)</option>
+          <option value="budget">Budget (1/1/1/1, Brand 1, Acad 0)</option>
+        </select>
+      </div>
+      <div class="field"><label>Club Color</label><input id="newTeamColor" type="color" value="#2673d9" style="height:32px;padding:2px 4px;" /></div>
     </div>
     <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px;">
       <button class="btn" onclick="closeModal()">Cancel</button>
@@ -477,6 +557,13 @@ function openNewTeamModal() {
 
 async function submitNewTeam() {
   try {
+    const facMap = {
+      max: { coffeeMachine: 4, cable: 4, ventilation: 4, recreation: 4, branding: 9, academy: 4 },
+      t1: { coffeeMachine: 3, cable: 3, ventilation: 3, recreation: 3, branding: 7, academy: 2 },
+      mid: { coffeeMachine: 2, cable: 2, ventilation: 2, recreation: 2, branding: 4, academy: 1 },
+      budget: { coffeeMachine: 1, cable: 1, ventilation: 1, recreation: 1, branding: 1, academy: 0 },
+    };
+    const fac = facMap[$("newTeamFacPreset")?.value || "mid"] || facMap.mid;
     const res = await apiPost("/api/team/create", {
       name: $("newTeamName").value,
       nation: Number($("newTeamNation").value),
@@ -486,6 +573,9 @@ async function submitNewTeam() {
       mainLanguage: Number($("newTeamLang").value),
       ownerName: $("newTeamOwner").value,
       ownerContribution: Number($("newTeamOwn").value),
+      financialStrength: Number($("newTeamFinStr")?.value ?? 10),
+      colorData: _hexToRgb($("newTeamColor")?.value),
+      ...fac,
     });
     closeModal();
     toast(`Created team ${res.team.name}!`);
@@ -572,6 +662,227 @@ function copyPortraitFromPlayer() {
   }).catch((e) => toast(e.message, "err"));
 }
 
+const DB_SKILL_ENGINE_GUIDE = [
+  { key: "rifles", label: "Rifles", tier: "S", cls: "ok", qsNote: "50% of shot-1 aim weighting on rifles", e2dNote: "50% shot-1 aim weighting (>70% of gun rounds)" },
+  { key: "crosshairPlacement", label: "Crosshair Placement", tier: "S", cls: "ok", qsNote: "50% of shot-1 aim weighting on all guns", e2dNote: "50% shot-1 aim + 26-30% of holding duels" },
+  { key: "reactions", label: "Reactions", tier: "S (QS) / B (2D)", cls: "ok", qsNote: "First-shot speed (0.10-0.15s vs 0.13-0.22s)", e2dNote: "AddReactionTime flatlined ~0.10s avg; minor flash/spot" },
+  { key: "consistency", label: "Consistency", tier: "S", cls: "ok", qsNote: "One-sided [0.5-1.0x] floor; stops skill drops", e2dNote: "Stops round-by-round downward skill swings" },
+  { key: "sprayControl", label: "Spray Control", tier: "A", cls: "info", qsNote: "Up to 50% of follow-up spray bullets", e2dNote: "Follow-up spray accuracy when burst/spray continues" },
+  { key: "snipers", label: "Snipers", tier: "Special", cls: "warn", qsNote: "50% shot-1 aim on AWP/Scout (dedicated AWPer)", e2dNote: "50% shot-1 aim on AWP/Scout (dedicated AWPer)" },
+  { key: "movement", label: "Movement", tier: "A (2D) / Low (QS)", cls: "info", qsNote: "Recoil on stop; cover roll still overwritten", e2dNote: "80% running-accuracy weight + stop recoil + flash dodge" },
+  { key: "decisions", label: "Decisions", tier: "A (2D) / IGL", cls: "info", qsNote: "25% IGL team decision power; cover overwritten", e2dNote: "60% corner clearing, 40-50% spotting/hold, stick defuse" },
+  { key: "overview", label: "Overview", tier: "A (2D) / IGL", cls: "info", qsNote: "Site stack read + IGL team decision power", e2dNote: "Spotting checks, flank awareness, 20-40% hold/clear" },
+  { key: "flicks", label: "Flicks", tier: "B (2D) / 0 (QS)", cls: "info", qsNote: "0% in Quick Sim (isMoving stays false)", e2dNote: "Fixed in 1.12002! Up to 30% aim share vs moving targets" },
+  { key: "tracking", label: "Tracking", tier: "B (2D) / 0 (QS)", cls: "info", qsNote: "0% in Quick Sim (isMoving stays false)", e2dNote: "Up to 30% aim share when tracking moving targets" },
+  { key: "leadership", label: "Leadership", tier: "IGL Tax", cls: "warn", qsNote: "Team cohesion + IGL power (IGL gets -10% aim!)", e2dNote: "Team cohesion + IGL power (IGL gets -10% aim!)" },
+  { key: "utility", label: "Utility", tier: "B (2D) / 0 (QS)", cls: "info", qsNote: "0% in Quick Sim (loc1/loc2 utility = 0)", e2dNote: "Controls smoke/flash/molly throw accuracy & timing" },
+  { key: "teamwork", label: "Teamwork", tier: "B", cls: "info", qsNote: "Weapon drop priority & misc buy budget", e2dNote: "20% corner-clear teamwork + drop/weapon sharing" },
+  { key: "pistols", label: "Pistols", tier: "B", cls: "info", qsNote: "50% shot-1 aim on pistol/eco rounds (~15%)", e2dNote: "50% shot-1 aim on pistol/eco rounds" },
+  { key: "smgs", label: "SMGs", tier: "C", cls: "info", qsNote: "Low frequency (forces usually buy rifles/pistols)", e2dNote: "Low frequency (forces usually buy rifles/pistols)" },
+  { key: "aggression", label: "Aggression", tier: "Trait", cls: "warn", qsNote: "Excluded from avg skill; shifts save threshold", e2dNote: "Pushing/peeking/knife tendencies; not aim quality" },
+  { key: "composure", label: "Composure", tier: "DEAD (1.12006)", cls: "danger", qsNote: "0 match-engine reads yet (dev plans LAN/impact hook)", e2dNote: "0 match-engine reads yet (only counted in UI avg)" },
+];
+
+const DB_ROLE_PROFILES = [
+  { id: 0, side: "T", name: "Entry", trains: "+35%: Xhair, Reactions, Flicks | Decisions, Teamwork", qs: { rifles: 0.25, crosshairPlacement: 0.25, reactions: 0.22, consistency: 0.14, sprayControl: 0.10, aggression: 0.04 }, e2d: { rifles: 0.24, crosshairPlacement: 0.22, consistency: 0.12, sprayControl: 0.11, movement: 0.10, decisions: 0.08, reactions: 0.06, flicks: 0.04, aggression: 0.03 } },
+  { id: 1, side: "T", name: "Lurker", trains: "+35%: Movement, Tracking, Spray | Decisions (Composure dead)", qs: { rifles: 0.28, crosshairPlacement: 0.26, reactions: 0.16, consistency: 0.16, sprayControl: 0.11, decisions: 0.03 }, e2d: { rifles: 0.22, crosshairPlacement: 0.20, decisions: 0.16, overview: 0.11, consistency: 0.11, movement: 0.08, sprayControl: 0.07, tracking: 0.03, flicks: 0.02 } },
+  { id: 2, side: "T", name: "Closer", trains: "+35%: Xhair, Tracking, Movement | Overview (Composure dead)", qs: { rifles: 0.28, crosshairPlacement: 0.26, reactions: 0.16, consistency: 0.16, sprayControl: 0.11, decisions: 0.03 }, e2d: { rifles: 0.23, crosshairPlacement: 0.22, consistency: 0.13, decisions: 0.13, sprayControl: 0.10, movement: 0.07, overview: 0.06, reactions: 0.04, tracking: 0.02 } },
+  { id: 3, side: "T", name: "Midrounder", trains: "+35%: Spray, Flicks, Tracking | Overview, Decisions", qs: { rifles: 0.26, crosshairPlacement: 0.25, reactions: 0.17, consistency: 0.14, sprayControl: 0.10, overview: 0.04, decisions: 0.04 }, e2d: { rifles: 0.21, crosshairPlacement: 0.20, decisions: 0.14, overview: 0.11, consistency: 0.11, sprayControl: 0.09, utility: 0.06, movement: 0.05, flicks: 0.03 } },
+  { id: 4, side: "T", name: "Roamer (Attack)", trains: "+35%: Xhair, Reactions, Spray | Decisions (Composure dead)", qs: { rifles: 0.26, crosshairPlacement: 0.25, reactions: 0.20, consistency: 0.14, sprayControl: 0.11, aggression: 0.04 }, e2d: { rifles: 0.23, crosshairPlacement: 0.22, consistency: 0.12, sprayControl: 0.11, movement: 0.10, reactions: 0.07, decisions: 0.07, flicks: 0.04, tracking: 0.02, aggression: 0.02 } },
+  { id: 5, side: "CT", name: "Anchor", trains: "+35%: Xhair, Reactions, Flicks | Mental bugged (-35% Dec/TW)", qs: { rifles: 0.27, crosshairPlacement: 0.27, reactions: 0.18, consistency: 0.15, sprayControl: 0.11, pistols: 0.02 }, e2d: { rifles: 0.22, crosshairPlacement: 0.22, sprayControl: 0.12, consistency: 0.12, decisions: 0.11, utility: 0.08, overview: 0.06, reactions: 0.04, flicks: 0.03 } },
+  { id: 6, side: "CT", name: "Rotator", trains: "+35%: Xhair, Reactions, Movement | Mental bugged (-35% Dec/TW)", qs: { rifles: 0.26, crosshairPlacement: 0.26, reactions: 0.18, consistency: 0.14, sprayControl: 0.10, overview: 0.03, decisions: 0.03 }, e2d: { rifles: 0.22, crosshairPlacement: 0.21, consistency: 0.12, movement: 0.11, decisions: 0.10, sprayControl: 0.09, overview: 0.06, flicks: 0.05, reactions: 0.04 } },
+  { id: 7, side: "CT", name: "Mid", trains: "+35%: Xhair, Tracking, Movement | Overview, Decisions", qs: { rifles: 0.26, crosshairPlacement: 0.26, reactions: 0.20, consistency: 0.15, sprayControl: 0.10, overview: 0.03 }, e2d: { rifles: 0.22, crosshairPlacement: 0.22, consistency: 0.12, reactions: 0.08, sprayControl: 0.09, overview: 0.08, decisions: 0.08, movement: 0.06, tracking: 0.05 } },
+  { id: 8, side: "CT", name: "Roamer (Defense)", trains: "+35%: Xhair, Reactions, Spray | Decisions (Composure dead)", qs: { rifles: 0.26, crosshairPlacement: 0.25, reactions: 0.20, consistency: 0.14, sprayControl: 0.11, aggression: 0.04 }, e2d: { rifles: 0.23, crosshairPlacement: 0.22, consistency: 0.12, sprayControl: 0.11, movement: 0.10, reactions: 0.07, decisions: 0.07, flicks: 0.04, tracking: 0.02, aggression: 0.02 } },
+];
+
+function dbComputeRoleComfortPenalty(comfort) {
+  const c = Math.max(1, Math.min(10, Number(comfort || 5)));
+  if (c >= 10) return 0;
+  return Number((1.5 - ((c - 1) / 8) * 1.4).toFixed(2));
+}
+
+function dbComputePlayerRoleMatch(skills, comforts, mode = "2d") {
+  const g = (k) => Math.max(1, Math.min(20.5, Number(skills?.[k] ?? 10)));
+  const mainWeapon = Math.max(g("rifles"), g("snipers"));
+  const meta2d =
+    mainWeapon * 0.24 +
+    g("crosshairPlacement") * 0.22 +
+    g("consistency") * 0.12 +
+    g("sprayControl") * 0.10 +
+    g("decisions") * 0.10 +
+    g("movement") * 0.08 +
+    g("reactions") * 0.06 +
+    g("flicks") * 0.03 +
+    g("tracking") * 0.02 +
+    g("overview") * 0.02 +
+    g("utility") * 0.01;
+  const metaQs =
+    mainWeapon * 0.27 +
+    g("crosshairPlacement") * 0.26 +
+    g("reactions") * 0.18 +
+    g("consistency") * 0.14 +
+    g("sprayControl") * 0.10 +
+    g("movement") * 0.03 +
+    g("overview") * 0.01 +
+    g("decisions") * 0.01;
+  const trueMeta = Number((mode === "qs" ? metaQs : meta2d).toFixed(2));
+  const raw18 = Number((DB_SKILL_ENGINE_GUIDE.reduce((s, r) => s + g(r.key), 0) / 18).toFixed(2));
+
+  const awpScore =
+    mode === "qs"
+      ? g("snipers") * 0.36 + g("crosshairPlacement") * 0.28 + g("reactions") * 0.20 + g("consistency") * 0.14 + g("movement") * 0.02
+      : g("snipers") * 0.34 + g("crosshairPlacement") * 0.26 + g("consistency") * 0.14 + g("flicks") * 0.10 + g("reactions") * 0.08 + g("movement") * 0.05 + g("decisions") * 0.03;
+  const awpPct = Math.max(0, Math.min(100, Math.round((awpScore / 20) * 100)));
+
+  const iglScore = g("leadership") * 0.40 + g("overview") * 0.25 + g("decisions") * 0.25 + g("teamwork") * 0.10;
+  const iglPct = Math.max(0, Math.min(100, Math.round((iglScore / 20) * 100)));
+  const coreAim = (mainWeapon + g("crosshairPlacement") + g("sprayControl") + g("reactions")) / 4;
+  const iglTaxLoss = Number((coreAim * 0.10).toFixed(2));
+  const isFraggerTrap = coreAim >= 14.5;
+
+  const positions = DB_ROLE_PROFILES.map((rp) => {
+    const w = mode === "qs" ? rp.qs : rp.e2d;
+    let statScore = 0;
+    Object.entries(w).forEach(([k, wt]) => {
+      statScore += g(k) * wt;
+    });
+    const comfort = Math.max(1, Math.min(10, Math.round(Number(comforts?.[String(rp.id)] ?? 5))));
+    const pen = dbComputeRoleComfortPenalty(comfort);
+    const eff = Math.max(0, Math.min(20, Number((statScore - pen).toFixed(2))));
+    const pct = Math.max(0, Math.min(100, Math.round((eff / 20) * 100)));
+    return { ...rp, comfort, pen, statScore: Number(statScore.toFixed(2)), eff, pct };
+  });
+
+  const tRoles = positions.filter((r) => r.side === "T").sort((a, b) => b.eff - a.eff || b.comfort - a.comfort);
+  const ctRoles = positions.filter((r) => r.side === "CT").sort((a, b) => b.eff - a.eff || b.comfort - a.comfort);
+  return { trueMeta, raw18, awpScore: Number(awpScore.toFixed(2)), awpPct, iglScore: Number(iglScore.toFixed(2)), iglPct, iglTaxLoss, isFraggerTrap, coreAim: Number(coreAim.toFixed(2)), tRoles, ctRoles };
+}
+
+function renderDbPlayerRoleMatchPanel() {
+  const skills = {};
+  (state.meta?.playerSkills || []).forEach((sd) => {
+    const el = $(`edPlSk_${sd.key}`);
+    skills[sd.key] = Number(el ? el.value : 10);
+  });
+  const comforts = {};
+  Object.keys(state.meta?.playerPositions || {}).forEach((k) => {
+    const el = $(`edPlPos_${k}`);
+    comforts[k] = Number(el ? el.value : 5);
+  });
+  const mode = $("edPlRoleMode")?.value || "2d";
+  const m = dbComputePlayerRoleMatch(skills, comforts, mode);
+  const bestT = m.tRoles[0];
+  const bestCT = m.ctRoles[0];
+
+  const hdr = $("plRoleHeaderSummary");
+  if (hdr) {
+    hdr.textContent = `Meta ${m.trueMeta} · T: ${bestT ? bestT.name : "-"} (${bestT ? bestT.pct : 0}%) · CT: ${bestCT ? bestCT.name : "-"} (${bestCT ? bestCT.pct : 0}%)`;
+  }
+
+  const host = $("edPlRoleMatchBody");
+  if (!host) return;
+  const barColor = (pct) => (pct >= 82 ? "#22c55e" : pct >= 68 ? "#38bdf8" : pct >= 52 ? "#f59e0b" : "#ef4444");
+  const renderRoleList = (rows) =>
+    rows
+      .map((r, idx) => {
+        const comfBadge = r.comfort >= 10
+          ? `<span class="tag-pill ok">Comf 10 (0 pen)</span>`
+          : `<span class="tag-pill ${r.comfort >= 7 ? "warn" : "danger"}">Comf ${r.comfort} (-${r.pen.toFixed(2)})</span>`;
+        const bestBadge = idx === 0 ? `<span class="tag-pill ok">BEST</span>` : "";
+        return `
+          <div class="rm-row">
+            <div class="rm-row-head">
+              <div><strong>${escapeHtml(r.name)}</strong> ${bestBadge} ${comfBadge}</div>
+              <div class="mono"><strong>${r.pct}%</strong> <span class="muted">(${r.eff.toFixed(2)}/20)</span></div>
+            </div>
+            <div class="rm-track"><div class="rm-fill" style="width:${r.pct}%;background:${barColor(r.pct)};"></div></div>
+            <div class="rm-row-meta">${escapeHtml(r.trains)}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+  const iglPill = m.isFraggerTrap
+    ? `<span class="tag-pill danger">Fragger Tax: -${m.iglTaxLoss} aim</span>`
+    : `<span class="tag-pill ok">Safe IGL (-${m.iglTaxLoss} aim)</span>`;
+  const awpRec = m.awpPct >= 78 ? "Primary AWP" : m.awpPct >= 62 ? "2nd AWP" : "Rifler";
+
+  const guideRows = DB_SKILL_ENGINE_GUIDE.map(
+    (s) => `
+      <tr>
+        <td><strong>${escapeHtml(s.label)}</strong></td>
+        <td><span class="tag-pill ${escapeHtml(s.cls)}">${escapeHtml(s.tier)}</span></td>
+        <td class="mono">${Number(skills[s.key] ?? 10).toFixed(1)}</td>
+        <td>${escapeHtml(s.qsNote)}</td>
+        <td>${escapeHtml(s.e2dNote)}</td>
+      </tr>
+    `
+  ).join("");
+
+  host.innerHTML = `
+    <div class="rm-kpi-grid">
+      <div class="rm-kpi">
+        <div class="rm-kpi-label">True Meta Rating</div>
+        <div class="rm-kpi-val">${m.trueMeta} <span class="muted" style="font-size:11px;font-weight:500;">/ 20</span></div>
+        <div class="rm-kpi-sub">18-Skill Avg: ${m.raw18} (Composure dead in 1.12006)</div>
+      </div>
+      <div class="rm-kpi">
+        <div class="rm-kpi-label">Best T-Side Role</div>
+        <div class="rm-kpi-val">${bestT ? escapeHtml(bestT.name) : "-"}</div>
+        <div class="rm-kpi-sub">${bestT ? `${bestT.pct}% fit (Comf ${bestT.comfort})` : ""}</div>
+      </div>
+      <div class="rm-kpi">
+        <div class="rm-kpi-label">Best CT-Side Role</div>
+        <div class="rm-kpi-val">${bestCT ? escapeHtml(bestCT.name) : "-"}</div>
+        <div class="rm-kpi-sub">${bestCT ? `${bestCT.pct}% fit (Comf ${bestCT.comfort})` : ""}</div>
+      </div>
+      <div class="rm-kpi">
+        <div class="rm-kpi-label">AWP Fit</div>
+        <div class="rm-kpi-val">${m.awpPct}% <span class="muted" style="font-size:11px;font-weight:500;">(${escapeHtml(awpRec)})</span></div>
+        <div class="rm-kpi-sub">Snipers ${Number(skills.snipers ?? 10).toFixed(1)} · Flicks ${Number(skills.flicks ?? 10).toFixed(1)}</div>
+      </div>
+      <div class="rm-kpi">
+        <div class="rm-kpi-label">IGL Fit</div>
+        <div class="rm-kpi-val">${m.iglPct}% ${iglPill}</div>
+        <div class="rm-kpi-sub">Lead ${Number(skills.leadership ?? 10).toFixed(1)} · Ov ${Number(skills.overview ?? 10).toFixed(1)} · Dec ${Number(skills.decisions ?? 10).toFixed(1)}</div>
+      </div>
+    </div>
+    <div class="rm-cols">
+      <div class="rm-side-box">
+        <div class="rm-side-title">T-Side Positions (Attack)</div>
+        ${renderRoleList(m.tRoles)}
+      </div>
+      <div class="rm-side-box">
+        <div class="rm-side-title">CT-Side Positions (Defense)</div>
+        ${renderRoleList(m.ctRoles)}
+      </div>
+    </div>
+    <details class="rm-guide-details">
+      <summary>18-Stat Engine Guide (1.12006 Quick Sim vs 2D Match Engine)</summary>
+      <div class="table-wrap" style="max-height:280px;margin-top:6px;">
+        <table class="rm-stat-table">
+          <thead><tr><th>Stat</th><th>Tier</th><th>Val</th><th>Quick Sim Effect</th><th>2D Match Engine Effect</th></tr></thead>
+          <tbody>${guideRows}</tbody>
+        </table>
+      </div>
+    </details>
+  `;
+}
+
+function applyBestRoleComfortsFromMeter() {
+  const skills = {};
+  (state.meta?.playerSkills || []).forEach((sd) => {
+    const el = $(`edPlSk_${sd.key}`);
+    skills[sd.key] = Number(el ? el.value : 10);
+  });
+  const mode = $("edPlRoleMode")?.value || "2d";
+  const m = dbComputePlayerRoleMatch(skills, {}, mode);
+  if (m.tRoles[0] && $(`edPlPos_${m.tRoles[0].id}`)) $(`edPlPos_${m.tRoles[0].id}`).value = 10;
+  if (m.ctRoles[0] && $(`edPlPos_${m.ctRoles[0].id}`)) $(`edPlPos_${m.ctRoles[0].id}`).value = 10;
+  renderDbPlayerRoleMatchPanel();
+  toast(`Set #${m.tRoles[0]?.name} & #${m.ctRoles[0]?.name} comforts to 10 (click Save Player).`);
+}
+
 function applyPlayerPositionPreset(mode) {
   const presets = {
     entry: [10, 6, 4, 4, 7, 4, 8, 5, 5],
@@ -586,6 +897,7 @@ function applyPlayerPositionPreset(mode) {
     const el = $(`edPlPos_${i}`);
     if (el) el.value = v;
   });
+  renderDbPlayerRoleMatchPanel();
   toast(`Applied '${mode}' position comfort preset (click Save Player).`);
 }
 
@@ -594,6 +906,7 @@ function adjustAllPlayerSkills(delta) {
     const el = $(`edPlSk_${sd.key}`);
     if (el) el.value = Math.max(1, Math.min(20, Number(el.value) + delta)).toFixed(1);
   }
+  renderDbPlayerRoleMatchPanel();
 }
 
 function syncPlayerSkillCaps() {
@@ -829,6 +1142,7 @@ async function selectPlayer(playerId) {
         <div>
           <span class="card-title">${escapeHtml(p.name)}</span>
           <span class="tag-pill info mono">ID #${p.id}</span>
+          <span id="plRoleHeaderSummary" class="tag-pill ok mono"></span>
           ${p.useStartingPotential ? `<span class="tag-pill ok mono">Custom Pot ${p.startingPotential || 0}</span>` : ""}
           <span class="tag-pill ${rels.length ? "info" : ""}">${rels.length} Relations</span>
           <span class="tag-pill">${(p.languagesSpoken || []).length} Langs</span>
@@ -844,6 +1158,7 @@ async function selectPlayer(playerId) {
       <div class="subtabs">
         <button type="button" class="subtab-btn ${activeSub === "basics" ? "active" : ""}" data-plsub="basics" onclick="switchPlayerSubTab('basics')">Basics &amp; Personality</button>
         <button type="button" class="subtab-btn ${activeSub === "skills" ? "active" : ""}" data-plsub="skills" onclick="switchPlayerSubTab('skills')">Skills &amp; Caps</button>
+        <button type="button" class="subtab-btn ${activeSub === "rolematch" ? "active" : ""}" data-plsub="rolematch" onclick="switchPlayerSubTab('rolematch');renderDbPlayerRoleMatchPanel();">Role Matcher</button>
         <button type="button" class="subtab-btn ${activeSub === "maps" ? "active" : ""}" data-plsub="maps" onclick="switchPlayerSubTab('maps')">Maps &amp; Positions</button>
         <button type="button" class="subtab-btn ${activeSub === "languages" ? "active" : ""}" data-plsub="languages" onclick="switchPlayerSubTab('languages')">Languages</button>
         <button type="button" class="subtab-btn ${activeSub === "career" ? "active" : ""}" data-plsub="career" onclick="switchPlayerSubTab('career')">Career &amp; Awards (${awards.length})</button>
@@ -934,7 +1249,7 @@ async function selectPlayer(playerId) {
                   <div class="field">
                     <label>${escapeHtml(sd.label)}</label>
                     <div style="display:flex;gap:4px;">
-                      <input id="edPlSk_${sd.key}" type="number" step="0.5" min="1" max="20" value="${Number(sk[sd.key] ?? 10).toFixed(1)}" title="Skill" style="width:72px;" />
+                      <input id="edPlSk_${sd.key}" type="number" step="0.5" min="1" max="20" value="${Number(sk[sd.key] ?? 10).toFixed(1)}" oninput="renderDbPlayerRoleMatchPanel()" title="Skill" style="width:72px;" />
                       <input id="edPlPot_${sd.key}" type="number" min="1" max="20" value="${potById[sd.id] ?? 1}" title="Potential Cap (1=auto)" style="width:58px;" />
                     </div>
                   </div>
@@ -942,6 +1257,23 @@ async function selectPlayer(playerId) {
               </div>
             </div>
           `).join("")}
+        </div>
+      </div>
+
+      <!-- SUBTAB 2B: ROLE MATCHING METER & 18-STAT ENGINE GUIDE -->
+      <div id="plsub-rolematch" class="subpanel ${activeSub === "rolematch" ? "active" : ""}">
+        <div class="subcard">
+          <div class="card-head" style="margin-bottom:8px;">
+            <span class="subcard-title" style="margin:0;">Role Matching Meter (1.12006 Engine)</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <select id="edPlRoleMode" onchange="renderDbPlayerRoleMatchPanel()">
+                <option value="2d" selected>2D Match Engine (1.12006)</option>
+                <option value="qs">Quick Sim Engine</option>
+              </select>
+              <button type="button" class="btn ok sm" onclick="applyBestRoleComfortsFromMeter()">Set Top T/CT Comforts = 10</button>
+            </div>
+          </div>
+          <div id="edPlRoleMatchBody"></div>
         </div>
       </div>
 
@@ -963,7 +1295,7 @@ async function selectPlayer(playerId) {
               ${Object.entries(state.meta.playerPositions || {}).sort((a, b) => Number(a[0]) - Number(b[0])).map(([pidKey, label]) => `
                 <div class="field">
                   <label>${escapeHtml(label)} (#${pidKey})</label>
-                  <input id="edPlPos_${pidKey}" type="number" min="1" max="10" value="${posComfort[pidKey] ?? 5}" />
+                  <input id="edPlPos_${pidKey}" type="number" min="1" max="10" value="${posComfort[pidKey] ?? 5}" oninput="renderDbPlayerRoleMatchPanel()" />
                 </div>
               `).join("")}
             </div>
@@ -973,19 +1305,19 @@ async function selectPlayer(playerId) {
             <div class="card-head" style="margin-bottom:8px;">
               <span class="subcard-title" style="margin:0;">Map Pool Opinions (<code>mapOpinions</code>)</span>
               <div style="display:flex;gap:4px;">
-                <button type="button" class="btn ok sm" onclick="document.querySelectorAll('.pl-map-op').forEach(el => { if (Number(el.dataset.mid) <= 8) el.value='like'; })">Like Active 8</button>
+                <button type="button" class="btn ok sm" onclick="document.querySelectorAll('.pl-map-op').forEach(el => { el.value='like'; })">Like All 8 Maps</button>
               </div>
             </div>
+            <p class="hint" style="margin-bottom:8px;">All 8 map IDs (1-8) must remain present; missing a map crashes CS Manager on New Career.</p>
             <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));">
               ${mapEntries.map(([mid, mname]) => {
-                const curOp = mapOps[mid] || "omit";
+                const curOp = mapOps[mid] === "dislike" ? "dislike" : "like";
                 return `
                   <div class="field">
                     <label>${escapeHtml(mname)} (Map ${mid})</label>
                     <select id="edPlMap_${mid}" class="pl-map-op" data-mid="${mid}">
                       <option value="like" ${curOp === "like" ? "selected" : ""}>Like (Favored)</option>
                       <option value="dislike" ${curOp === "dislike" ? "selected" : ""}>Dislike (Avoid)</option>
-                      <option value="omit" ${curOp === "omit" ? "selected" : ""}>Not Listed / Neutral</option>
                     </select>
                   </div>
                 `;
@@ -1115,6 +1447,7 @@ async function selectPlayer(playerId) {
             <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="edPlFlagStandIn" ${p.temporaryStandIn ? "checked" : ""} /> Temporary Stand-In</label>
             <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="edPlFlagNoRetire" ${p.dontReplaceOnRetire ? "checked" : ""} /> Don't Replace on Retire</label>
             <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="edPlFlagRetiring" ${p.setForRetirement ? "checked" : ""} /> Set for Retirement</label>
+            <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="edPlFlagRetired" ${p.isRetired ? "checked" : ""} /> Retired (1.11+)</label>
           </div>
         </div>
       </div>
@@ -1122,6 +1455,7 @@ async function selectPlayer(playerId) {
     renderPlayerLanguagesRows(p.languagesSpoken || []);
     renderPlayerAwardsRows(awards);
     renderPlayerRelationsPanel(p.id, rels);
+    renderDbPlayerRoleMatchPanel();
   } catch (err) {
     toast(err.message, "err");
   }
@@ -1191,6 +1525,7 @@ async function saveSelectedPlayer(playerId) {
         temporaryStandIn: $("edPlFlagStandIn").checked,
         dontReplaceOnRetire: $("edPlFlagNoRetire").checked,
         setForRetirement: $("edPlFlagRetiring").checked,
+        isRetired: $("edPlFlagRetired").checked,
         monthsSinceNewContract: Number($("edPlMoCon")?.value ?? 6),
         monthsBenchedOrWithoutContract: Number($("edPlMoBench")?.value ?? 0),
         reputationProgress: Number($("edPlRepProg")?.value ?? 0),
@@ -1462,8 +1797,9 @@ async function selectStaff(staffId) {
             <div class="field"><label>Preferred Mentality</label><select id="edStMent">${optionsHtml(state.meta.staffMentalities || {}, s.preferredMentality ?? 1)}</select></div>
             <div class="field"><label>Retirement Age</label><input id="edStRetAge" type="number" min="35" max="80" value="${s.retirementConsiderationAge ?? 55}" /></div>
           </div>
-          <div style="margin-top:10px;">
+          <div style="margin-top:10px;display:flex;gap:16px;flex-wrap:wrap;">
             <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="edStFlagRetiring" ${s.setForRetirement ? "checked" : ""} /> Set for Retirement</label>
+            <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="edStFlagRetired" ${s.isRetired ? "checked" : ""} /> Retired (1.11+)</label>
           </div>
         </div>
       </div>
@@ -1646,6 +1982,7 @@ async function saveSelectedStaff(staffId) {
         preferredMentality: Number($("edStMent").value),
         retirementConsiderationAge: Number($("edStRetAge").value),
         setForRetirement: $("edStFlagRetiring").checked,
+        isRetired: $("edStFlagRetired").checked,
         monthsSinceNewContract: Number($("edStMoCon")?.value ?? 6),
         monthsBenchedOrWithoutContract: Number($("edStMoFree")?.value ?? 0),
         skills,
@@ -2609,6 +2946,13 @@ function renderWeaponsLab() {
     <tr><td><strong>${escapeHtml(s.label)}</strong></td><td class="mono">${s.count}</td><td class="mono">$${Number(s.avgPrice).toLocaleString()}</td><td class="mono">${s.avgArmoredDps}</td><td class="mono">${s.avgTtkMs} ms</td><td class="mono">${s.avgAccuracy}</td></tr>
   `).join("");
 
+  const presets = wp.presets || [];
+  if ($("wepPresetBar")) {
+    $("wepPresetBar").innerHTML = presets.map((p) => `
+      <button type="button" class="btn sm" title="${escapeHtml(p.description || "")}" onclick="applyWeaponPreset('${escapeHtml(p.id)}')">${escapeHtml(p.label)}</button>
+    `).join("") || `<span class="muted">No presets available.</span>`;
+  }
+
   $("wepSciTable").innerHTML = rows.map((r) => `
     <tr>
       <td><strong style="cursor:pointer;text-decoration:underline dotted;" onclick="selectWeapon(${r.id})">${escapeHtml(r.customName)}</strong></td>
@@ -2617,24 +2961,72 @@ function renderWeaponsLab() {
       <td class="mono">$${r.price}</td>
       <td class="mono">${r.damage}</td>
       <td class="mono">${r.armorMultiplier}</td>
+      <td class="mono">${r.hsMultiplier}x</td>
+      <td class="mono">${r.armoredBodyDmg}</td>
+      <td class="mono">${r.armoredHsDmg}</td>
       <td class="mono">${r.rpm}</td>
-      <td class="mono"><strong>${r.armoredDps}</strong></td>
-      <td class="mono">${r.stkArmor}</td>
-      <td class="mono">${r.ttkArmorMs}</td>
-      <td class="mono">${r.intendedHsArmorDmg}</td>
-      <td class="mono warn">${r.engineArmoredHsDmg}</td>
+      <td class="mono">${r.hit15uPct}% / ${r.hit28uPct}%</td>
+      <td class="mono">${r.idealHoldDist}u</td>
+      <td class="mono ${r.movingAccuracyPenalty * 1.1 >= 1 ? "warn" : ""}">${r.movingAccuracyPenalty}</td>
+      <td class="mono ${r.scoreAfter1st28u < 1 ? "warn" : ""}">${r.recoilIncreasePerShot} / ${r.recoilResetTime}s</td>
+      <td class="mono">${r.damageDropOffPerUnitOfDistance}</td>
       <td class="mono">${r.valueIndex}</td>
       <td class="mono ${Math.abs(r.typeZScore) >= 1.2 ? "warn" : ""}">${r.typeZScore > 0 ? "+" : ""}${r.typeZScore}</td>
-      <td>${(r.flags || []).map((f) => `<span class="tag-pill ${f.includes("OP") ? "err" : "warn"}">${escapeHtml(f)}</span>`).join(" ")}</td>
+      <td>${(r.flags || []).map((f) => `<span class="tag-pill ${f.includes("OP") || f.includes("Zero") || f.includes("Stall") ? "err" : "warn"}">${escapeHtml(f)}</span>`).join(" ")}</td>
     </tr>
   `).join("");
 
   $("weaponList").innerHTML = (wp.weapons || []).map((w) => `
     <div class="list-row ${Number(w.id) === Number(state.selectedWeaponId) ? "selected" : ""}" onclick="selectWeapon(${w.id})">
       <div><strong>${escapeHtml(w.customName)}</strong> <span class="muted">(${escapeHtml(state.meta.weaponTypes[w.type] || "")})</span></div>
-      <div class="mono">$${w.price} · Dmg ${w.damage}</div>
+      <div class="mono">$${w.price} · Dmg ${w.damage} · Acc ${w.accuracy}</div>
     </div>
   `).join("");
+}
+
+function updateWeaponLivePreview() {
+  const el = $("edWepLivePreview");
+  if (!el) return;
+  const wtype = Number($("edWepType")?.value || 0);
+  const dmg = Number($("edWepDmg")?.value || 1);
+  const arm = Number($("edWepArm")?.value || 0.5);
+  const hs = Number($("edWepHs")?.value || 4.0);
+  const acc = Math.max(1, Number($("edWepAcc")?.value || 1));
+  const movP = Number($("edWepMovPen")?.value || 0);
+  const recInc = Number($("edWepRecInc")?.value || 0);
+  const inv = Math.max(0.02, Number($("edWepInt")?.value || 0.1));
+
+  const rpm = Math.round(60 / inv);
+  const bodyDmg = Math.trunc(dmg * arm);
+  const hsDmg = Math.trunc(dmg * hs * arm);
+  const hitAt = (dist) => {
+    const effDist = dist * (wtype === 3 ? 0.2 : 1.0);
+    const floor = acc / 400;
+    const t = Math.max(0, Math.min(1, effDist / (acc * 2)));
+    const base = Math.max(floor, Math.min(0.8, 0.8 + (floor - 0.8) * t));
+    const skillFac = 0.78 + (1.15 - 0.78) * (16 / 20);
+    return (Math.max(0, Math.min(1, base * (1 - effDist / 100) * skillFac * 1.2)) * 100).toFixed(1);
+  };
+  const d = Math.max(0, Math.min(2, 28 / acc));
+  const shot2Score = ((0.2 + 0.8 * (1 - d / 2)) + (0.1 + 0.4 * (1 - Math.min(2, recInc) / 2) + (recInc === 0 ? 1 : 0))).toFixed(2);
+  const moveMult = Math.max(0, 1 - movP * 1.1).toFixed(2);
+  const warns = [];
+  if (movP * 1.1 >= 1) warns.push(`<span class="tag-pill err">Zero-Hit While Moving</span>`);
+  if (Number(shot2Score) < 1) warns.push(`<span class="tag-pill err">Shot #2 Stalls @28u (${shot2Score})</span>`);
+  if (wtype === 3 && acc < 42) warns.push(`<span class="tag-pill warn">Short 2D Sniper Hold (${(acc / 2).toFixed(1)}u)</span>`);
+
+  el.innerHTML = `
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:12px;">
+      <span><strong>RPM:</strong> <span class="mono">${rpm}</span></span>
+      <span><strong>Armor Body:</strong> <span class="mono">${bodyDmg}</span></span>
+      <span><strong>Armor HS:</strong> <span class="mono">${hsDmg}</span></span>
+      <span><strong>1st Hit @15/28u:</strong> <span class="mono">${hitAt(15)}% / ${hitAt(28)}%</span></span>
+      <span><strong>2D Hold (acc/2):</strong> <span class="mono">${(acc / 2).toFixed(1)}u</span></span>
+      <span><strong>Move Hit Mult:</strong> <span class="mono">${moveMult}x</span></span>
+      <span><strong>Shot#2 Score @28u:</strong> <span class="mono">${shot2Score}</span></span>
+      ${warns.join(" ")}
+    </div>
+  `;
 }
 
 function selectWeapon(id) {
@@ -2645,6 +3037,7 @@ function selectWeapon(id) {
   const w = (state.weaponsPack?.weapons || []).find((x) => Number(x.id) === Number(id));
   if (!w) return;
   renderWeaponsLab();
+  const skinsStr = Array.isArray(w.skinNames) ? w.skinNames.join(", ") : "";
   $("weaponEditorCard").innerHTML = `
     <div class="card-head">
       <div style="display:flex;align-items:center;gap:10px;">
@@ -2653,51 +3046,101 @@ function selectWeapon(id) {
       </div>
       <button class="btn ok sm" onclick="saveSelectedWeapon(${w.id})">Update Weapon</button>
     </div>
+    <div id="edWepLivePreview" class="subcard" style="margin-bottom:10px;"></div>
+
+    <div class="subcard-title">Core Identity, Economy &amp; Ammo</div>
+    <div class="form-grid" style="margin-bottom:10px;">
+      <div class="field"><label>Name</label><input id="edWepName" value="${escapeHtml(w.customName || "")}" /></div>
+      <div class="field"><label>Type</label><select id="edWepType" onchange="updateWeaponLivePreview()">${optionsHtml(state.meta.weaponTypes, w.type)}</select></div>
+      <div class="field"><label>Side (Availability)</label><select id="edWepAvail">${optionsHtml(state.meta.weaponAvailability, w.availability)}</select></div>
+      <div class="field"><label>Tier (1-6)</label><input id="edWepTier" type="number" min="1" max="6" value="${w.tier ?? 1}" /></div>
+      <div class="field"><label>Price ($)</label><input id="edWepPrice" type="number" step="50" value="${w.price ?? 0}" /></div>
+      <div class="field"><label>Kill Reward ($)</label><input id="edWepKill" type="number" step="50" value="${w.killReward ?? 300}" /></div>
+      <div class="field"><label>Ammo (Mag Size)</label><input id="edWepAmmo" type="number" min="1" value="${w.ammo ?? 30}" /></div>
+      <div class="field"><label>Reload Time (s)</label><input id="edWepReload" type="number" min="1" value="${w.reloadTime ?? 3}" /></div>
+    </div>
+
+    <div class="subcard-title">Combat, Accuracy, Recoil &amp; Ballistics (All CSM Stats)</div>
+    <div class="form-grid" style="margin-bottom:10px;">
+      <div class="field"><label>Base Damage</label><input id="edWepDmg" type="number" oninput="updateWeaponLivePreview()" value="${w.damage ?? 30}" /></div>
+      <div class="field"><label>Headshot Multiplier</label><input id="edWepHs" type="number" step="0.025" oninput="updateWeaponLivePreview()" value="${w.hsMultiplier ?? 4}" /></div>
+      <div class="field"><label>Armor Damage Multiplier (0..1)</label><input id="edWepArm" type="number" step="0.005" oninput="updateWeaponLivePreview()" value="${w.armorMultiplier ?? 0.7}" /></div>
+      <div class="field"><label>Accuracy</label><input id="edWepAcc" type="number" step="0.5" oninput="updateWeaponLivePreview()" value="${w.accuracy ?? 25}" /></div>
+      <div class="field"><label>Moving Accuracy Penalty (0..1)</label><input id="edWepMovPen" type="number" step="0.01" oninput="updateWeaponLivePreview()" value="${w.movingAccuracyPenalty ?? 0.5}" /></div>
+      <div class="field"><label>Recoil Increase Per Shot</label><input id="edWepRecInc" type="number" step="0.01" oninput="updateWeaponLivePreview()" value="${w.recoilIncreasePerShot ?? 0.25}" /></div>
+      <div class="field"><label>Recoil Reset Time (s)</label><input id="edWepRecReset" type="number" step="0.01" value="${w.recoilResetTime ?? 0.35}" /></div>
+      <div class="field"><label>Shot Interval (sec)</label><input id="edWepInt" type="number" step="0.005" oninput="updateWeaponLivePreview()" value="${w.shotInterval ?? 0.1}" /></div>
+      <div class="field"><label>Damage Dropoff / Unit Dist</label><input id="edWepDropoff" type="number" step="0.0005" value="${w.damageDropOffPerUnitOfDistance ?? 0.002}" /></div>
+    </div>
+
+    <div class="subcard-title">Audio, Icon, Skins &amp; Visual Scaling</div>
     <div class="form-grid">
-      <div class="field"><label>Name</label><input id="edWepName" value="${escapeHtml(w.customName)}" /></div>
       <div class="field"><label>Icon Key</label>
         <div class="logo-field-wrap">
           <input id="edWepIcon" value="${escapeHtml(w.iconName || "")}" oninput="updateLogoPreview('weapon_icon', this.value, 'edWepIconPrev')" />
           <button type="button" class="btn sm" onclick="openLogoPickerModal('weapon_icon', 'edWepIcon', 'edWepIconPrev')">Pick/Import</button>
         </div>
       </div>
-      <div class="field"><label>Type</label><select id="edWepType">${optionsHtml(state.meta.weaponTypes, w.type)}</select></div>
-      <div class="field"><label>Side</label><select id="edWepAvail">${optionsHtml(state.meta.weaponAvailability, w.availability)}</select></div>
-      <div class="field"><label>Tier (1-6)</label><input id="edWepTier" type="number" min="1" max="6" value="${w.tier}" /></div>
-      <div class="field"><label>Price ($)</label><input id="edWepPrice" type="number" step="50" value="${w.price}" /></div>
-      <div class="field"><label>Base Damage</label><input id="edWepDmg" type="number" value="${w.damage}" /></div>
-      <div class="field"><label>Armor Penetration (0..1)</label><input id="edWepArm" type="number" step="0.01" value="${w.armorMultiplier}" /></div>
-      <div class="field"><label>HS Multiplier</label><input id="edWepHs" type="number" step="0.1" value="${w.hsMultiplier}" /></div>
-      <div class="field"><label>Shot Interval (sec)</label><input id="edWepInt" type="number" step="0.005" value="${w.shotInterval}" /></div>
-      <div class="field"><label>Accuracy</label><input id="edWepAcc" type="number" step="0.5" value="${w.accuracy}" /></div>
-      <div class="field"><label>Ammo</label><input id="edWepAmmo" type="number" value="${w.ammo}" /></div>
-      <div class="field"><label>Kill Reward ($)</label><input id="edWepKill" type="number" step="50" value="${w.killReward}" /></div>
-    </div>
-    <div style="margin-top:8px;">
-      <button type="button" class="btn sm" onclick="openLogoPickerModal('weapon_skin', 'edWepSkinHelper', null, (s) => toast('Skin asset selected: ' + s))">Browse / Import Custom Weapon Skins</button>
-      <input type="hidden" id="edWepSkinHelper" value="" />
+      <div class="field"><label>Weapon Sound Key</label><input id="edWepSound" value="${escapeHtml(w.weaponSoundKey || "")}" /></div>
+      <div class="field" style="grid-column:span 2;"><label>Skin Names (comma-separated)</label>
+        <div class="logo-field-wrap">
+          <input id="edWepSkins" value="${escapeHtml(skinsStr)}" />
+          <button type="button" class="btn sm" onclick="openLogoPickerModal('weapon_skin', 'edWepSkinHelper', null, (s) => { const inp = $('edWepSkins'); if (inp) inp.value = inp.value ? (inp.value + ', ' + s) : s; toast('Added skin: ' + s); })">Add Skin...</button>
+          <input type="hidden" id="edWepSkinHelper" value="" />
+        </div>
+      </div>
+      <div class="field"><label>Icon BG Size X</label><input id="edWepBgX" type="number" value="${w.iconBackgroundSizeX ?? 100}" /></div>
+      <div class="field"><label>Icon BG Size Y</label><input id="edWepBgY" type="number" value="${w.iconBackgroundSizeY ?? 400}" /></div>
+      <div class="field"><label>2D Engine Scale X</label><input id="edWepScaleX" type="number" step="0.05" value="${w.matchEngineScaleX ?? 0.6}" /></div>
+      <div class="field"><label>2D Engine Scale Y</label><input id="edWepScaleY" type="number" step="0.05" value="${w.matchEngineScaleY ?? 0.6}" /></div>
     </div>
   `;
+  updateWeaponLivePreview();
+}
+
+async function applyWeaponPreset(presetId) {
+  try {
+    state.weaponsPack = await apiPost("/api/mod/weapons/preset", { preset: presetId });
+    renderWeaponsLab();
+    if (state.selectedWeaponId) selectWeapon(state.selectedWeaponId);
+    state.summary = await apiGet("/api/summary");
+    updateTopbar();
+    toast(`Applied preset '${presetId}' (remember to Save weapons.json or Download).`);
+  } catch (err) {
+    toast(err.message, "err");
+  }
 }
 
 async function saveSelectedWeapon(id) {
   try {
+    const skins = ($("edWepSkins")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
     state.weaponsPack = await apiPost("/api/mod/weapons/update", {
       id,
       patch: {
         customName: $("edWepName").value,
-        iconName: $("edWepIcon").value,
         type: Number($("edWepType").value),
         availability: Number($("edWepAvail").value),
         tier: Number($("edWepTier").value),
         price: Number($("edWepPrice").value),
-        damage: Number($("edWepDmg").value),
-        armorMultiplier: Number($("edWepArm").value),
-        hsMultiplier: Number($("edWepHs").value),
-        shotInterval: Number($("edWepInt").value),
-        accuracy: Number($("edWepAcc").value),
-        ammo: Number($("edWepAmmo").value),
         killReward: Number($("edWepKill").value),
+        ammo: Number($("edWepAmmo").value),
+        reloadTime: Number($("edWepReload").value),
+        damage: Number($("edWepDmg").value),
+        hsMultiplier: Number($("edWepHs").value),
+        armorMultiplier: Number($("edWepArm").value),
+        accuracy: Number($("edWepAcc").value),
+        movingAccuracyPenalty: Number($("edWepMovPen").value),
+        recoilIncreasePerShot: Number($("edWepRecInc").value),
+        recoilResetTime: Number($("edWepRecReset").value),
+        shotInterval: Number($("edWepInt").value),
+        damageDropOffPerUnitOfDistance: Number($("edWepDropoff").value),
+        iconName: $("edWepIcon").value,
+        weaponSoundKey: $("edWepSound").value,
+        skinNames: skins,
+        iconBackgroundSizeX: Number($("edWepBgX").value),
+        iconBackgroundSizeY: Number($("edWepBgY").value),
+        matchEngineScaleX: Number($("edWepScaleX").value),
+        matchEngineScaleY: Number($("edWepScaleY").value),
       },
     });
     toast("Weapon updated (remember to Save weapons.json).");
@@ -3181,6 +3624,27 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
       renderWeaponsLab();
       toast("Batch weapon scaling applied!");
+    } catch (e) { toast(e.message, "err"); }
+  });
+  $("btnDownloadWeapons")?.addEventListener("click", () => {
+    window.location.href = "/api/mod/weapons/export";
+  });
+  $("btnImportWepCsv")?.addEventListener("click", () => {
+    const inp = $("wepCsvFileInput");
+    if (inp) { inp.value = ""; inp.click(); }
+  });
+  $("wepCsvFileInput")?.addEventListener("change", async (ev) => {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    try {
+      const csvText = await file.text();
+      const mode = $("wepCsvModeSelect")?.value || "cs2_pro_calibrated";
+      state.weaponsPack = await apiPost("/api/mod/weapons/import-csv", { csvText, mode });
+      renderWeaponsLab();
+      if (state.selectedWeaponId) selectWeapon(state.selectedWeaponId);
+      state.summary = await apiGet("/api/summary");
+      updateTopbar();
+      toast(`Converted ${file.name} (${mode}) into loaded weapons pack!`);
     } catch (e) { toast(e.message, "err"); }
   });
   $("btnSaveWeapons").addEventListener("click", async () => {

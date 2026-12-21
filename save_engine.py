@@ -2362,6 +2362,50 @@ class SaveSession:
             "clutchKills": clutch_kills,
         }
 
+    @staticmethod
+    def _compute_dave_rating2(
+        kills: int,
+        assists: int,
+        deaths: int,
+        damage: int,
+        rounds: int,
+    ) -> dict[str, float]:
+        """Compute HLTV Rating 2.0 (CS:GO & CS2 -0.06) using Dave's regression formula."""
+        if rounds <= 0:
+            return {
+                "kpr": 0.0,
+                "apr": 0.0,
+                "dpr": 0.0,
+                "adr": 0.0,
+                "kast": 0.0,
+                "impact": 0.0,
+                "r2Csgo": 0.0,
+                "r2Cs2": 0.0,
+            }
+        kpr = kills / rounds
+        apr = assists / rounds
+        dpr = deaths / rounds
+        adr = damage / rounds
+        impact = 2.13 * kpr + 0.42 * apr - 0.41
+        # Analytical KAST% estimate calibrated on CS Manager matchEvents (MAE ~2.67%)
+        p_surv = max(0.0, min(1.0, 1.0 - dpr))
+        p_no_k = max(0.0, 1.0 - min(0.95, 0.55 * kpr))
+        p_no_a = max(0.0, 1.0 - min(0.95, 0.90 * apr))
+        p_no_t = 0.80
+        kast = max(0.0, min(100.0, 100.0 * (p_surv + (1.0 - p_surv) * (1.0 - p_no_k * p_no_a * p_no_t))))
+        r2_csgo = max(0.0, 0.0073 * kast + 0.3591 * kpr - 0.5329 * dpr + 0.2372 * impact + 0.0032 * adr + 0.1587)
+        r2_cs2 = max(0.0, r2_csgo - 0.06)
+        return {
+            "kpr": round(kpr, 3),
+            "apr": round(apr, 3),
+            "dpr": round(dpr, 3),
+            "adr": round(adr, 1),
+            "kast": round(kast, 1),
+            "impact": round(impact, 3),
+            "r2Csgo": round(r2_csgo, 3),
+            "r2Cs2": round(r2_cs2, 3),
+        }
+
     def _compute_top20_prediction(self, pred_year: int) -> dict[str, Any]:
         """Replicate DashboardManager::CheckForPlayerOfTheYearEvents Top 20 formula."""
         assert self.data is not None
@@ -2862,6 +2906,7 @@ class SaveSession:
             k4 = pm.get("k4", 0)
             k5 = pm.get("k5", 0)
             aw = player_awards_summary.get(pid, {})
+            r2 = self._compute_dave_rating2(kills, assists, deaths, damage, rounds)
 
             player_rows.append(
                 {
@@ -2874,6 +2919,11 @@ class SaveSession:
                     "avgSkill": _player_avg_skill(p),
                     "reputation": p.get("reputation", 1),
                     "rating": rating,
+                    "apr": round(assists / rounds, 2) if rounds else 0.0,
+                    "kastEst": r2["kast"],
+                    "impact": round(r2["impact"], 2),
+                    "r2Csgo": r2["r2Csgo"],
+                    "r2Cs2": r2["r2Cs2"],
                     "matches": matches_cnt,
                     "matchesWon": mw,
                     "matchesLost": ml,
@@ -4230,30 +4280,30 @@ class SaveSession:
                 "items": [
                     {
                         "id": "combat-helmet",
-                        "severity": "critical",
-                        "title": "1. Armored Body-Shot Dropoff Overwrite (Helmet HS Fixed in 1.11+)",
+                        "severity": "fixed",
+                        "title": "1. [FIXED in 1.12002] Armored Damage Overwrite",
                         "symbol": "Weapon::CalculateDamage (Assembly-CSharp.dll)",
-                        "liveImpact": f"{b.get('shutouts13_0', 0)} shutout 13-0 maps ({b.get('shutoutPct', 0)}%, {b.get('shutoutMultiplier', 0)}x pro avg) & {b.get('halves12_0', 0)} 12-0 halves.",
-                        "rootCause": "In 1.11+ / 1.12001, the headshot+helmet branch was fixed (`dmg *= armorMultiplier`), but the `else if (kevlar)` body-shot branch right below still overwrites `dmg` with `this.damage * armorMultiplier` — wiping out the distance dropoff multiplier (`0.2x` floor) so armored players take up to ~3.8x more body damage than unarmored players at long range (and pre-1.11 saves also had the old helmet headshot bug).",
-                        "devFix": "Change `dmg = this.damage * this.armorMultiplier;` to `dmg *= this.armorMultiplier;` on the `else if (kevlar)` body-shot branch so distance dropoff is preserved.",
+                        "liveImpact": f"{b.get('shutouts13_0', 0)} shutout 13-0 maps ({b.get('shutoutPct', 0)}%, {b.get('shutoutMultiplier', 0)}x pro avg) & {b.get('halves12_0', 0)} 12-0 halves (mostly pre-1.12002 history).",
+                        "rootCause": "In <=1.10, helmet hits overwrote dmg with base `damage * armorMultiplier`; 1.11+ fixed helmet headshots (`dmg *= armorMultiplier`) and 1.12002 fixed the remaining `else if (kevlar)` body-shot distance-dropoff overwrite (`dmg *= armorMultiplier`, dropoff floor `0.85`).",
+                        "devFix": "Fixed in 1.12002 (`dmg *= armorMultiplier` on both head and body armor branches).",
                     },
                     {
                         "id": "post-plant-copypaste",
-                        "severity": "critical",
-                        "title": "2. Post-Plant Retake Probability Copy-Paste Bug",
+                        "severity": "fixed",
+                        "title": "2. [FIXED in 1.12002] Post-Plant Retake Probability Copy-Paste Bug",
                         "symbol": "SimulationManager::CheckForRoundOverAndPostPlantInitiation",
-                        "liveImpact": f"Even-odds T-side rounds win {b.get('closeTWinPct', 0)}% (Pistol R1: {b.get('closeR1TWinPct', 0)}%).",
-                        "rootCause": "Stage 5 computes `atkStrength` into a local variable and never references it — BOTH numerator and denominator use `(1 + defStrength)` so defender strength cancels out completely. T-side always gets >=50% (often 61%+) post-plant odds even in 1v5 retakes.",
-                        "devFix": "Use `atkStrength / (atkStrength + defStrength)` weighted by alive player counts and remaining bomb timer instead of cancelling `defStrength`.",
+                        "liveImpact": f"Even-odds T-side rounds win {b.get('closeTWinPct', 0)}% (Pistol R1: {b.get('closeR1TWinPct', 0)}%) in pre-1.12002 matches.",
+                        "rootCause": "In <=1.12001, Stage 5 computed `atkStrength` into a local variable and reused `defStrength` on both sides so defender strength cancelled out. 1.12002 now loads `atkStrength` (`loc.11`) instead of `defStrength` (`loc.10`).",
+                        "devFix": "Fixed in 1.12002 (`atkScore` now uses `atkStrength` properly).",
                     },
                     {
                         "id": "inverted-armor-reserve",
-                        "severity": "high",
-                        "title": "3. Inverted Armor Reserve Budget",
+                        "severity": "fixed",
+                        "title": "3. [FIXED in 1.12002] Inverted Armor Reserve Budget",
                         "symbol": "MatchPurchaseFunctions::SetPlayerPurchaseBudget",
-                        "liveImpact": f"Round-2+ streak win rate snowballs across {b.get('blowoutsLe3', 0)} 13-<=3 blowouts ({b.get('blowoutLe3Pct', 0)}%).",
-                        "rootCause": "Reserves $650 using `hasArmor ? 650 : 0` — subtracting $650 from players who *already have* armor instead of unarmored eco/force players, starving losing defenders of full rifles and utility.",
-                        "devFix": "Invert condition to `!hasArmor ? 650 : 0` (and reserve $350 for helmet upgrade when kevlar < 100%).",
+                        "liveImpact": f"Round-2+ streak win rate snowballs across {b.get('blowoutsLe3', 0)} 13-<=3 blowouts ({b.get('blowoutLe3Pct', 0)}%) in pre-1.12002 matches.",
+                        "rootCause": "In <=1.12001, the armor reserve subtracted $650 when `hasArmor` was already true instead of unarmored eco/force players. 1.12002 inverted the check to `!player.hasArmor ? 650 : 0`.",
+                        "devFix": "Fixed in 1.12002 (`!hasArmor ? 650 : 0`).",
                     },
                     {
                         "id": "force-buy-loop",
@@ -4371,26 +4421,26 @@ class SaveSession:
                 "items": [
                     {
                         "id": "halftime-loss-bonus",
-                        "severity": "critical",
-                        "title": "14. Halftime Never Resets Loss Bonus + Triple `1900` Check + $16k OT",
+                        "severity": "warn",
+                        "title": "14. [PARTIAL FIX 1.12002] Economy Gaps ($16k OT, Flat $3.3k, $16k Fullbuy)",
                         "symbol": "BaseMatchMap::ResetForHalf, BaseMatchTeam::GetLossBonusLevel, ApplyRoundMoney",
                         "liveImpact": (
-                            f"AI-only close R14 win rate after losing R13 pistol: {e.get('r14LowLbAiPct', 0)}% with $1.4k vs {e.get('r14MaxLbAiPct', 0)}% with $3.4k ({e.get('r14MultAi', 0)}x surge); "
+                            f"Historical pre-1.12002 R14 close AI win rate: {e.get('r14LowLbAiPct', 0)}% with $1.4k vs {e.get('r14MaxLbAiPct', 0)}% with $3.4k ({e.get('r14MultAi', 0)}x surge); "
                             f"{e.get('fullbuyTeamRoundPct', 0)}% of all team-rounds flagged 'Fullbuy'."
                         ),
-                        "rootCause": "ResetForHalf resets cash ($800, or $16k OT instead of $10k/$12.5k MR3) but never resets team lossBonus back to $1,900. Losing R9-12 grants $3,400 R14 full buys after losing pistol! Also GetLossBonusLevel compares `lossBonus == 1900` three times (Levels 2/3/4), making $2,400/$2,900 report Max Level 5; ApplyRoundMoney pays flat $3,300/win with zero T survival penalty; PurchaseStage flags $16k team gear as 'Fullbuy'.",
-                        "devFix": "Reset `team1.lossBonus = team2.lossBonus = 1900` in ResetForHalf, fix GetLossBonusLevel checks (`1400/1900/2400/2900/3400`), use CS2 $10,000/$12,500 OT money, and add T-side survival $0 penalty.",
+                        "rootCause": "1.12002 FIXED halftime `lossBonus = 1900` reset in ResetForHalf and FIXED `1400/1900/2400/2900` in GetLossBonusLevel! Remaining CS2 gaps: $16k OT cash instead of $10k/$12.5k MR3, flat $3,300/win with zero T survival penalty, and PurchaseStage flagging $16k team gear as 'Fullbuy'.",
+                        "devFix": "Use CS2 $10,000/$12,500 OT money, add T-side survival $0 penalty, and raise Fullbuy equipment threshold above $20k.",
                     },
                     {
                         "id": "dead-player-skills",
-                        "severity": "critical",
-                        "title": "15. Dead Skills (`Flicks` & `Composure`), Dead Sim Utility/Cover, IGL -10% & One-Sided Consistency",
+                        "severity": "high",
+                        "title": "15. [PARTIAL FIX 1.12002] Dead Composure, Dead Sim Utility/Cover/Tracking, IGL -10% & One-Sided Consistency",
                         "symbol": "BaseMatchPlayer::CheckIfBulletHits & UpdateCurrentSkills; SimulationManager::DoFight & DoIsPlayerInCover",
                         "liveImpact": (
-                            f"18-skill AI OLS (R^2={ols_ai.get('r2', 0)}, n={ols_ai.get('n', 0)}): dead/noise stats include {', '.join(dead_names[:5]) or 'Flicks, Composure, Utility, Tracking, Movement'} while Leadership/Utility correlate negatively."
+                            f"18-skill AI OLS (R^2={ols_ai.get('r2', 0)}, n={ols_ai.get('n', 0)}): dead/noise stats include {', '.join(dead_names[:5]) or 'Flicks (pre-1.12002), Composure, Utility, Tracking, Movement'} while Leadership/Utility correlate negatively."
                         ),
-                        "rootCause": "CheckIfBulletHits computes `w_flick = 0.3 - w_track` and forgets to insert Skill 5 (Flicks), treating every player as 0 Flicks when targets move. Composure has 0 match reads. SimulationManager initializes `loc1=loc2=0` (zero utility/grenade effect), leaves `isMoving=false` (0 Tracking weight), and DoIsPlayerInCover overwrites `playersInCover[p] = false` immediately after rolling it. UpdateCurrentSkills silently nerfs IGLs by 0.90x across all 10 aim/weapon skills and caps Consistency at <=1.0x (pure penalty).",
-                        "devFix": "Insert `dict[5] = w_flick` in CheckIfBulletHits, wire Composure to clutch/low-HP checks, compute team utility + cover in SimulationManager, remove the unconditional `= false` overwrite, and center Consistency around 1.0x.",
+                        "rootCause": "1.12002 FIXED Flicks in CheckIfBulletHits (key 5 inserted -> now works in 2D!), while Composure still has 0 match reads. SimulationManager initializes `loc1=loc2=0` (zero utility effect), leaves `isMoving=false` (0 Tracking & 0 Flicks in Quick Sim), and DoIsPlayerInCover still overwrites `playersInCover[p] = false` right after rolling it. UpdateCurrentSkills silently nerfs IGLs by 0.90x and caps Consistency <=1.0x.",
+                        "devFix": "Wire Composure to clutch/low-HP checks, compute sim utility + cover in SimulationManager, remove `playersInCover[p] = false`, and center Consistency around 1.0x.",
                     },
                     {
                         "id": "zero-sniper-kills",
@@ -4403,23 +4453,23 @@ class SaveSession:
                     },
                     {
                         "id": "flash-assists-inverted-stun",
-                        "severity": "high",
-                        "title": "17. 0 Flash Assists Recorded & Inverted 2D Flashbang Stun Logic",
+                        "severity": "warn",
+                        "title": "17. [PARTIAL FIX 1.12002] 0 Flash Assists Recorded (2D Flash Stun Fixed)",
                         "symbol": "MapPlayerStat & MatchEngineManager::HandleFlashUtility -> MatchEnginePlayer::UpdateMovement",
-                        "liveImpact": f"{e.get('flashAssists', 0)} flash assists across {e.get('totalRounds', 0):,} rounds; in 2D matches pros freeze more from weak grazes than bots do from full flashes.",
-                        "rootCause": "MapPlayerStat has `GetFlashAssists()` but no `SetFlashAssists()` method anywhere in the DLL, so flash assists remain 0 forever. In 2D live matches, HandleFlashUtility computes `stunChance = (flashedScore/3)*Lerp(0.7,0.3,skill/20)` (5%-23.3%), then sets `flashStunned = (stunChance <= Random.value)` — inverted! A 20-skill pro grazed by a flash freezes ~99.5% of the time.",
-                        "devFix": "Implement flash-assist tracking on blinded kills/assists and invert the comparison in HandleFlashUtility to `Random.value <= stunChance`.",
+                        "liveImpact": f"{e.get('flashAssists', 0)} flash assists across {e.get('totalRounds', 0):,} rounds (1.12002 fixed the inverted 2D stun freeze bug).",
+                        "rootCause": "1.12002 FIXED the inverted HandleFlashUtility stun comparison (`Random.value <= stunChance`) and UpdateFlashReactions (`Random.value <= dodgeChance`). Still unfixed: MapPlayerStat has `GetFlashAssists()` with no `SetFlashAssists()` anywhere in the DLL, so flash assists remain 0 forever.",
+                        "devFix": "Implement `SetFlashAssists()` on blinded kills/assists and check `flashReactions[flash]` in CheckForFlashReactions.",
                     },
                     {
                         "id": "zero-timeouts-ct-retarget",
-                        "severity": "critical",
-                        "title": "18. 0 Time-Out Wins, Broken CT Retargeting & 65% T-Sided Pistols / Upside-Down Map Balance",
+                        "severity": "high",
+                        "title": "18. [PARTIAL FIX 1.12002] 0 Time-Out Wins & Side Balance (CT Retargeting Fixed)",
                         "symbol": "SimulationManager::SetAttackLaneDistribution & DoShootingChance",
                         "liveImpact": (
-                            f"{e.get('timeoutWins', 0)} CT clock time-out wins ({e.get('timeoutWinPct', 0)}% vs ~6% CS2); close AI-only T-side wins {e.get('tPistolAiPct', 0)}% of pistols and {e.get('tGunAiPct', 0)}% of gun rounds."
+                            f"{e.get('timeoutWins', 0)} CT clock time-out wins ({e.get('timeoutWinPct', 0)}% vs ~6% CS2); close AI-only T-side wins {e.get('tPistolAiPct', 0)}% of pistols and {e.get('tGunAiPct', 0)}% of gun rounds (pre-1.12002)."
                         ),
-                        "rootCause": "At `stage == 4`, SetAttackLaneDistribution hardcodes `commitChance = 1.0f`, making the `timeLeft = -1` timeout branch unreachable dead code. When a CT gets a kill in DoShootingChance, it calls `DoTargetSelection(p, attackers, attackers)` instead of `(p, defenders, attackers)`, stripping CTs of teammate focus-fire stacking. Every map—including Train/Overpass/Inferno—becomes T-sided (~53-56% T).",
-                        "devFix": "Allow T-side time-outs when defensive utility/map control delays executes past stage 4, pass `(p, defenders, attackers)` on defender retargets, and rebalance pistol & retake odds.",
+                        "rootCause": "1.12002 FIXED DoShootingChance defender retargeting `(defenders, attackers)`! Still remaining: at `stage == 4`, SetAttackLaneDistribution hardcodes `commitChance = 1.0f`, making the `timeLeft = -1` timeout branch unreachable dead code.",
+                        "devFix": "Allow T-side time-outs when defensive utility/map control delays executes past stage 4, and tune pistol odds.",
                     },
                     {
                         "id": "weapons-ammo-unbuyable",
@@ -4429,8 +4479,8 @@ class SaveSession:
                         "liveImpact": (
                             f"{wa.get('unbuyableCount', 0)}/{wa.get('totalWeapons', 0)} guns in this save's DB are 100% unbuyable ({', '.join(unbuy_names) or 'none'}); 0 reload downtime ever occurs."
                         ),
-                        "rootCause": "Weapon::ammo and reloadTime are never read outside Weapon::Clone() (no 20-rd M4A1-S or 5-rd AWP reload penalties). GetBestWeaponAffordable picks randomly from the single highest affordable `tier`, permanently shadowing AUG/SG553 (Tier 4 > AK/M4 cost), SCAR-20/G3SG1 (Tier 5 < Tier 6 AWP), and PP-Bizon (Tier 1). IsBetterThan checks `tier > other.tier`, so CTs never pick up dropped AK-47s. CheckIfBulletHits applies `0.15x` HS multiplier to ALL snipers (crippling SSG 08 Scouts).",
-                        "devFix": "Simulate magazine/reload intervals, pick by role/value instead of strict max-tier (or put AUG/SG553 in Tier 5 / price-weighted choice), allow CT M4->AK upgrades, and exempt SSG 08 from the AWP HS nerf.",
+                        "rootCause": "1.12002 removed the duplicate `0.5x` sniper HS multiplier (now single `0.15x` on all snipers including Scout). Still present: Weapon::ammo and reloadTime are never read outside Weapon::Clone(); GetBestWeaponAffordable picks randomly from the highest affordable `tier` (shadowing AUG/SG553, autosnipers, Bizon); IsBetterThan checks `tier > other.tier` (no CT M4->AK upgrade).",
+                        "devFix": "Simulate magazine/reload intervals, pick by role/value instead of strict max-tier, allow CT M4->AK upgrades, and exempt SSG 08 from the 0.15x sniper HS nerf.",
                     },
                 ],
             },
@@ -4440,14 +4490,14 @@ class SaveSession:
                 "items": [
                     {
                         "id": "inverted-youth-aging",
-                        "severity": "high",
-                        "title": "20. 'Reverse Benjamin Button' Aging: Youth Gain Bonus Above Potential, Then Regress to Peak",
-                        "symbol": "Player::GetSkillPracticeChange",
+                        "severity": "warn",
+                        "title": "20. [TONED DOWN 1.12002] Pre-Peak Youth Bonus (+2.5 Cap) & 20.5 Skill Clamp",
+                        "symbol": "Player::GetSkillPracticeChange & PlayerSkills::ChangeSkill",
                         "liveImpact": (
                             f"AI ages 17-18 exceeding potential: {e.get('age17_18OverPotAiPct', 0)}% vs Age 24 'peak': {e.get('age24OverPotAiPct', 0)}% ({e.get('totalSkillsOver20', 0)} skills > 20.0 cap)."
                         ),
-                        "rootCause": "Computes `yearsToPeak = peakAge - age` (+5 to +13 for teens), then adds `+yearsToPeak / 2.0f` instead of subtracting it before clamping to 20.5. Teens overshoot their own potential (`ChangeSkill` clamps at 20.5 instead of 20.0) and lose target ceiling every birthday toward their nominal peak age.",
-                        "devFix": "Negate pre-peak offset (`ageModifier = -yearsToPeak / 2.0f`) and clamp base potential/skill changes to `<= 20.0`.",
+                        "rootCause": "1.12002 reduced youth age modifier from `yearsToPeak / 2.0f` to `yearsToPeak / 2.2f` and capped it at `+2.5f` (softening teen inflation). Still remaining: pre-peak youth still get a positive potential offset (`+yearsToPeak / 2.2f`) rather than negative pre-peak curve, and `ChangeSkill` still clamps at `20.5f` instead of `20.0f`.",
+                        "devFix": "Clamp base skills strictly at `<= 20.0f` and ensure pre-peak youth converge toward potential instead of overshooting it.",
                     },
                     {
                         "id": "fake-clutches-saves",
@@ -4471,12 +4521,30 @@ class SaveSession:
                     },
                     {
                         "id": "immortal-contracted-staff",
-                        "severity": "info",
-                        "title": "23. Immortal Contracted Staffers (`setForRetirement` Unreachable Branch)",
+                        "severity": "fixed",
+                        "title": "23. [FIXED in 1.12002] Immortal Contracted Staffers",
                         "symbol": "DashboardManager::CheckForRetirements",
-                        "liveImpact": f"{e.get('staffSetForRetirement', 0)} staff currently flagged `setForRetirement` across {e.get('staffTotal', 0)} staffers (contracted flags get permanently skipped).",
-                        "rootCause": "The staff retirement loop executes `if (staff.setForRetirement) continue;` on the very first check, making the downstream `if (staff.setForRetirement && !IsFixed) RetireStaff(staff);` cleanup branch 100% unreachable once a staffer asks to retire while under contract.",
-                        "devFix": "Check pending `setForRetirement` staff whose contract has expired *before* the early `continue`, matching the player retirement loop.",
+                        "liveImpact": f"{e.get('staffSetForRetirement', 0)} staff currently flagged `setForRetirement` across {e.get('staffTotal', 0)} staffers (will now retire properly on expiry in 1.12002).",
+                        "rootCause": "In <=1.12001, `if (staff.setForRetirement) continue;` executed before checking contract expiry, skipping contracted staffers forever. 1.12002 moved the `setForRetirement && !IsFixed -> RetireStaff` check before the early `continue`.",
+                        "devFix": "Fixed in 1.12002.",
+                    },
+                    {
+                        "id": "quicksim-1v1-gauntlet",
+                        "severity": "critical",
+                        "title": "24. Quick Sim 1v1 Gauntlet (Zero Multi-Man Fights or Trade-Fragging)",
+                        "symbol": "SimulationManager::GetPlayersForFightRound",
+                        "liveImpact": "Every Quick Sim lane fight feeds teams strictly 1v1 even on 5v1/5v2 executes, inflating raid-boss superstar rosters over balanced 5-man squads.",
+                        "rootCause": "DoFight passes `fightRound` (`1..2`) into `GetPlayersForFightRound(int fightRound, List<BaseMatchPlayer> players)`, but `fightRound` is never read and `maxCount` is hardcoded to `1` (`IL: ldc.i4.1`). Only index 0 per side fights at once — zero 2v1 crossfires, zero trades, and `DoTargetSelection` teammate focus-fire stacking never activates.",
+                        "devFix": "Scale `maxCount` with `fightRound` or lane player count so teammates enter multi-man trades and crossfires.",
+                    },
+                    {
+                        "id": "2d-reaction-flatline",
+                        "severity": "warn",
+                        "title": "25. 2D Engine Reaction-Time Flatline & Ignored Flash-Dodge Roll (Clearing Bug Fixed in 1.12002)",
+                        "symbol": "MatchEnginePlayer::AddReactionTime & CheckForFlashReactions",
+                        "liveImpact": "2D Match Engine plays vastly better in 1.12002 after fixing CheckForClearingAssumptions, HandleFlashUtility, and negative 0ms aimbots, but `Reactions` still grants 0 average speed edge in 2D.",
+                        "rootCause": "1.12002 changed `0.5f -> 0.05f` in AddReactionTime (eliminating 0ms bot aimbots), but `maxVal = 0.15f - Lerp(0.05f, 0f, reactions/20f)` still subtracts instead of adding — so 0-Reactions (`[0.10, 0.10]`) and 20-Reactions (`[0.05, 0.15]`) both average `0.100s`. Also `CheckForFlashReactions` iterates `flashReactions.Keys` without checking `flashReactions[key] == true`.",
+                        "devFix": "Change `-` to `+` in `maxVal` (`0.15f + Lerp(0.05f, 0f, reactions/20f)`) so high Reactions is strictly faster, and check `if (!flashReactions[key]) continue;` in CheckForFlashReactions.",
                     },
                 ],
             },
@@ -4706,19 +4774,19 @@ class SaveSession:
             "examples": examples[:120],
             "rootCauses": [
                 {
-                    "title": "1. Armored Body-Shot Dropoff Overwrite (Helmet HS Fixed in 1.11+)",
+                    "title": "1. [FIXED in 1.12002] Armored Damage Overwrite",
                     "symbol": "Weapon::CalculateDamage",
-                    "summary": "In 1.11+ / 1.12001, helmet headshots now multiply correctly (`dmg *= armorMultiplier`), but the `else if (kevlar)` body-shot branch still overwrites `dmg` with `this.damage * armorMultiplier`, wiping out distance dropoff (up to ~3.8x extra body damage at long range; pre-1.11 saves also had the old helmet HS bug).",
+                    "summary": "1.11+ fixed helmet headshots and 1.12002 fixed the `else if (kevlar)` body-shot distance-dropoff overwrite (`dmg *= armorMultiplier`, dropoff floor `0.85`).",
                 },
                 {
-                    "title": "2. Post-Plant Probabilities Copy-Paste Bug",
+                    "title": "2. [FIXED in 1.12002] Post-Plant Probabilities Copy-Paste Bug",
                     "symbol": "SimulationManager::CheckForRoundOverAndPostPlantInitiation",
-                    "summary": "Stage 5 computes `atkStrength` into a local variable and then never uses it — BOTH numerator and denominator use `(1 + defStrength)` so defense cancels out. T-side always gets >=50% (often 61%+) post-plant odds even in 1v5 retakes.",
+                    "summary": "1.12002 fixed Stage 5 so `atkScore` now loads `atkStrength` (`loc.11`) instead of cancelling out with `defStrength` (`loc.10`).",
                 },
                 {
-                    "title": "3. Inverted Armor Reserve Budget",
+                    "title": "3. [FIXED in 1.12002] Inverted Armor Reserve Budget",
                     "symbol": "MatchPurchaseFunctions::SetPlayerPurchaseBudget",
-                    "summary": "Reserves $650 with `hasArmor ? 650 : 0` — charging players who ALREADY have armor instead of unarmored eco/force players, starving losing defenders of full utility and rifles.",
+                    "summary": "1.12002 flipped the $650 reserve condition to `!hasArmor ? 650 : 0`.",
                 },
                 {
                     "title": "4. Chaotic Force-Buy Loop & No Bomb Plant Bonus",
@@ -5950,7 +6018,7 @@ class SaveSession:
         "crosshairPlacement": ("active", "ACTIVE", "50% weight on shot-1 accuracy in BaseMatchPlayer::CheckIfBulletHits"),
         "rifles": ("active", "ACTIVE", "50% shot-1 weapon-skill weight for rifles (used in >70% of rounds)"),
         "consistency": ("active", "ONE-SIDED", "Per-skill Lerp(0.5, 1.0) + rng(0..0.5) capped at 1.0x — pure downside penalty, never >1.0x"),
-        "flicks": ("dead_engine", "DEAD (ENGINE)", "Forgotten in CheckIfBulletHits dict (0% weight everywhere; nerfs moving-target aim up to -30%)"),
+        "flicks": ("dead_sim", "2D ONLY (1.12002)", "Fixed in 1.12002 CheckIfBulletHits (key 5 inserted -> works in 2D); still 0% in Quick Sim since isMoving=false (0% everywhere in <=1.12001 saves)"),
         "composure": ("dead_engine", "DEAD (ENGINE)", "0 match-simulation reads anywhere in Assembly-CSharp.dll (purely cosmetic)"),
         "utility": ("dead_sim", "DEAD (SIM)", "SimulationManager passes loc1=0, loc2=0; grenades/utility never affect simulated fights"),
         "tracking": ("dead_sim", "DEAD (SIM)", "isMoving stays false in SimulationManager -> 0% weight in simulated fights"),

@@ -278,13 +278,22 @@ WEAPON_TYPES = {0: "Pistol", 1: "SMG", 2: "Rifle", 3: "Sniper"}
 WEAPON_AVAILABILITY = {0: "T-Side Only (Attack)", 1: "CT-Side Only (Defense)", 2: "Both Sides"}
 WEAPON_TIERS = {1: "Starter / Tier 1", 2: "Sidearm / Tier 2", 3: "SMG / Tier 3", 4: "Budget Rifle / Scout (Tier 4)", 5: "Main Rifle / Auto (Tier 5)", 6: "AWP / Flagship (Tier 6)"}
 
-MAP_IDS = [1, 2, 3, 4, 5, 6, 7]
+MAP_IDS = [1, 2, 3, 4, 5, 6, 7, 8]
 MAP_NAMES = {
-    1: "Mirage", 2: "Inferno", 3: "Nuke", 4: "Overpass",
-    5: "Vertigo", 6: "Ancient", 7: "Anubis", 8: "Dust II", 9: "Train",
+    1: "Mirage", 2: "Dust", 3: "Train", 4: "Ancient",
+    5: "Anubis", 6: "Cache (Inactive)", 7: "Overpass", 8: "Inferno",
 }
 
-GAME_VERSION = "1.12001"
+FACILITY_LIMITS = {
+    "coffeeMachine": {"label": "Coffee Machine", "min": 0, "max": 4},
+    "cable": {"label": "Internet / Cable", "min": 0, "max": 4},
+    "ventilation": {"label": "Ventilation", "min": 0, "max": 4},
+    "recreation": {"label": "Recreation", "min": 0, "max": 4},
+    "branding": {"label": "Branding", "min": 0, "max": 9},
+    "academy": {"label": "Academy Level", "min": 0, "max": 4},
+}
+
+GAME_VERSION = "1.12003"
 
 LOGO_TYPES = {
     0: "None",

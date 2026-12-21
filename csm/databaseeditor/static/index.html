@@ -399,15 +399,15 @@
             <table>
               <thead>
                 <tr>
-                  <th>Weapon</th><th>Type</th><th>Side</th><th>$ Price</th><th>Dmg</th><th>Armor Pen</th>
-                  <th>RPM</th><th>Armored DPS</th><th>STK (Armor)</th><th>TTK (ms)</th>
-                  <th>Intended HS</th><th>Engine Armor Hit*</th><th>Value/$1k</th><th>Z-Score</th><th>Flags</th>
+                  <th>Weapon</th><th>Type</th><th>Side</th><th>$ Price</th><th>Dmg</th><th>Arm Pen</th><th>HS Mult</th>
+                  <th>Arm Body</th><th>Arm HS</th><th>RPM</th><th>1st Hit @15/28u</th><th>2D Hold</th>
+                  <th>Move Pen</th><th>Recoil (Inc/Rst)</th><th>Dropoff</th><th>Value/$1k</th><th>Z-Score</th><th>Flags</th>
                 </tr>
               </thead>
               <tbody id="wepSciTable"></tbody>
             </table>
           </div>
-          <p class="muted" style="margin:6px 0 0;font-size:11.5px;">*Note from decompiled <code>Weapon::CalculateDamage</code>: in the current match engine, helmeted/armored hits overwrite damage to <code>damage * armorMultiplier</code> instead of applying <code>hsMultiplier</code>. Both Intended HS and Engine Armor Hit values are shown above.</p>
+          <p class="muted" style="margin:6px 0 0;font-size:11.5px;">v1.12011 engine model: <code>Weapon::CalculateDamage</code> fixes helmeted HS (<code>dmg * hsMultiplier * armorMultiplier</code>); <code>CheckIfBulletHits</code> gives snipers <code>0.2x</code> range attenuation and multiplies moving shots by <code>1 - movPen * 1.1</code> (so <code>movPen &ge; 0.91</code> = 0% moving hit); 2D AI picks holding distance at <code>accuracy / 2</code> and <code>GetShootingScore</code> stalls shot #2 at 28u if <code>score &lt; 1.0</code>.</p>
         </div>
       </div>
 
@@ -416,9 +416,24 @@
           <div class="card-head">
             <span class="card-title">Weapons Editor</span>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button id="btnDownloadWeapons" class="btn sm">Download weapons.json</button>
               <button id="btnCloneWeapons" class="btn sm">Save As New Pack...</button>
               <button id="btnSaveWeapons" class="btn ok sm">Save weapons.json</button>
             </div>
+          </div>
+          <div class="subcard" style="margin-bottom:8px;">
+            <div class="card-head" style="margin-bottom:6px;">
+              <span class="subcard-title" style="margin:0;">CS2 / CSM Weapons Presets &amp; CSV Converter</span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <select id="wepCsvModeSelect">
+                  <option value="cs2_pro_calibrated">Convert as: CS2 Pro Calibrated (CSM 1.12011)</option>
+                  <option value="cs2_raw_exact">Convert as: CS2 Raw 1:1 (Spreadsheet)</option>
+                </select>
+                <button id="btnImportWepCsv" type="button" class="btn sm">Import CS2 CSV...</button>
+                <input type="file" id="wepCsvFileInput" accept=".csv" hidden />
+              </div>
+            </div>
+            <div id="wepPresetBar" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
           </div>
           <div class="subcard" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
             <strong>Batch Balance Tool:</strong>
@@ -426,7 +441,14 @@
               <option value="scale_price">Scale Price %</option>
               <option value="scale_damage">Scale Base Damage %</option>
               <option value="scale_armor_pen">Scale Armor Penetration %</option>
+              <option value="scale_hs_mult">Scale HS Multiplier %</option>
               <option value="scale_accuracy">Scale Accuracy %</option>
+              <option value="scale_moving_penalty">Scale Moving Accuracy Penalty %</option>
+              <option value="scale_recoil_inc">Scale Recoil Increase/Shot %</option>
+              <option value="scale_recoil_reset">Scale Recoil Reset Time %</option>
+              <option value="scale_shot_interval">Scale Shot Interval %</option>
+              <option value="scale_dropoff">Scale Distance Dropoff %</option>
+              <option value="scale_kill_reward">Scale Kill Reward %</option>
             </select>
             <select id="wepBatchType">
               <option value="">All Weapon Types</option>
